@@ -1,4 +1,4 @@
-# MCP profileによる戦術管制とWorkerの分離案
+# MissionとWaveによる戦術管制案
 
 > 状態：検討用の草案。
 > このページは将来の構成案を示すものであり、現行版の実装状況は示さない。
@@ -7,25 +7,29 @@
 
 従来のSonobatでは、一つのAgentが全体状況の判断と個々のActionの実行を兼ねていた。
 
-そのAgentへすべてのMCPツールを公開すると、局所的な作業を依頼した場合でも全体の探索や次の戦術判断へ進める。
+この構成では、全体を判断する戦術管制と、局所問題を処理するWorkerを分離する。
 
-この構成では、戦術管制とWorkerへ異なるMCPツールを公開する。
+戦術管制は一回の判断で並列実行できるAction群を作り、各ActionをMissionとしてSubAgentへ渡す。
 
-どちらも同じSonobatと同じ世界状態を利用するが、担当する役割に不要な操作は公開しない。
+SubAgentの結果をSonobatへ保存した後、戦術管制は更新後の世界状態から次のAction群を作る。
 
 ```text
-                         Sonobat
-                  同じ実装と同じ世界状態
-                    ┌────────┴────────┐
-                    │                 │
-             tactical profile   worker profile
-                    │                 │
-                 戦術管制           Worker
-              全体状況を判断      局所問題を処理
-                    │                 │
-                    └────────┬────────┘
-                             ▼
-                        世界状態を更新
+                       戦術管制
+                  世界状態を読み、Waveを作る
+                           │
+                ┌──────────┼──────────┐
+                ▼          ▼          ▼
+            Mission A  Mission B  Mission C
+                │          │          │
+            SubAgent A  SubAgent B  SubAgent C
+                │          │          │
+                └──────────┼──────────┘
+                           ▼
+                        Sonobat
+                    世界状態と証跡を更新
+                           │
+                           ▼
+                       戦術管制
 ```
 
 ## 用語
@@ -34,300 +38,321 @@
 
 Sonobatへ登録する作業単位を**Action**と呼ぶ。
 
-未処理のActionをWorkerへ渡す仕組みを**Action Queue**と呼ぶ。
+Workerへ渡すActionの目的、対象、既知の事実、期待する出力、停止条件をまとめたものを**Mission**と呼ぶ。
 
-接続時に公開するMCPツールとResourceの組を**MCP profile**と呼ぶ。
+戦術管制が同じ時点の世界状態から作り、並列実行するAction群を**Wave**と呼ぶ。
 
-## SonobatとMCPクライアントの境界
+Missionを処理するSubAgentの役割を**Worker**と呼ぶ。
 
-**戦術管制**は、Engagement全体の状態を読み、次のActionを決めるMCPクライアントの役割である。
+## SonobatとAgentの境界
 
-**Worker**は、自身が扱えるActionを取得し、その局所的な作業を実行するMCPクライアントの役割である。
+SonobatはMCPサーバーとして世界状態、Wave、Action、Mission、実行履歴、Artifactを保存する。
 
-Codex、Claude Code、Hermes、専用プログラムのいずれも、接続するprofileに応じて戦術管制またはWorkerになれる。
+Sonobatは世界状態の検索、Missionの取得、結果の登録に必要なMCPツールを提供する。
 
-SonobatはMCPサーバーとして世界状態とAction Queueを管理する。
+Sonobatは戦術を決めず、SubAgentを起動せず、外部コマンドを実行しない。
 
-Sonobatは戦術を決めず、外部コマンドを実行せず、Workerを起動しない。
+戦術管制はSonobatを使うMCPクライアントの役割であり、Codex、Claude Code、Hermes、専用プログラムのいずれでもよい。
 
-戦術管制がWorkerを直接起動するか、常駐WorkerがAction Queueを確認するかは、MCPクライアント側の構成で決める。
+WorkerもMCPクライアントの役割であり、戦術管制が利用するAgent基盤のSubAgent機能で起動する。
 
-## profileの種類
+SubAgentの起動方法と利用できるツールはAgent基盤ごとに異なるため、Sonobatの仕様では固定しない。
 
-`tactical` と `worker` の二つを用意する。
+## 戦術管制の処理
 
-### tactical profile
+戦術管制は、Sonobatから世界状態と未完了Actionを読み、次に調べる局所問題を選ぶ。
 
-`tactical` profileは、世界状態の全体像を読み、Actionを計画するための操作を公開する。
+独立して処理できる局所問題は同じWaveへまとめ、それぞれをMissionとして登録する。
 
-公開する操作は次のとおりである。
+戦術管制はMission IDを渡してSubAgentを起動し、各SubAgentの終了を待つ。
 
-- AttackDataGraphの検索、走査、集計
-- Attack Pathの検索
-- 欠損に基づくAction候補の取得
-- EngagementとRunの作成、参照、更新
-- 起点Actionの投入
-- Actionの一覧、優先順位変更、中止
-- 実行履歴の参照
-- Findingと危険度の参照、更新
-- 知識ベースの検索
+Wave内のSubAgentが終了した後、戦術管制はSonobatから世界状態を読み直す。
 
-`tactical` profileでは、Actionの取得、取得期限の更新、実行履歴の開始、Artifactの登録、ツール出力の取り込みを公開しない。
+一部のMissionが失敗した場合も、成功したMissionの結果は世界状態へ残し、次のWaveを決める材料にする。
 
-### worker profile
+戦術管制が使うAgent製品、SubAgentの最大並列数、再計画の方法はSonobatの仕様では定めない。
 
-`worker` profileは、割り当てられた局所問題を処理して結果を返すための操作を公開する。
+## Workerの処理
 
-公開する操作は次のとおりである。
+WorkerはMission IDからMissionを取得し、その局所問題だけを処理する。
 
-- 自身が扱えるActionの取得
-- 指定されたActionの取得
-- Actionに必要な局所情報の取得
-- 取得期限の更新
-- 実行履歴の開始と終了
-- 標準出力と標準エラーのArtifact登録
-- ツール出力の取り込み
-- Actionの完了と失敗
-- 親Actionの範囲内での子Action投入
-- 自身が担当するActionと子Actionの参照
+Workerは次の順序で処理する。
 
-`worker` profileでは、Engagement全体への無制限な検索、Action候補の生成、起点Actionの投入、他のActionの優先順位変更、Findingと危険度の全体操作を公開しない。
+1. Missionと関連する局所情報をSonobatから取得する。
+2. 対象と停止条件を確認する。
+3. 許可された実行ファイルへ検証済みの引数配列を渡す。
+4. 実行履歴とArtifactをSonobatへ登録する。
+5. ツール出力をSonobatへ取り込む。
+6. 追加調査が必要であれば、現在のActionを親として子Actionを登録する。
+7. Actionを完了または失敗にする。
 
-## profileによる制限の実装
+WorkerはEngagement全体を再計画せず、別の起点Actionを投入しない。
 
-SonobatはMCPサーバー作成時にprofileを受け取り、そのprofileに含まれるツールとResourceだけを登録する。
+ただし、この役割分離が技術的な権限制約になるかは、SubAgentごとにMCPツールを制限できるかどうかに依存する。
 
-```ts
-createMcpServer(db, {
-  profile: 'tactical',
-});
-```
+制限できないAgent基盤では、MissionとSubAgentへの指示による論理的な分離として扱う。
 
-profileはツール内の説明文だけで表現しない。
+## 一つのMCPでの役割分担
 
-たとえば現行の `ops` は一つのツール内に複数の操作を持つため、profileごとに入力スキーマと処理の登録を分ける。
+初期実装では、戦術管制とWorkerが一つのSonobat MCPを共有する。
 
-Workerへ `ops` をそのまま公開すると、入力スキーマを通じて戦術管制用の操作も見えるためである。
+SubAgentが親AgentのMCP接続を継承するAgent基盤でも、戦術管制からWorkerを起動できる構成を優先するためである。
 
-共通のRepositoryは再利用し、MCPへの登録部分だけをprofileごとに分ける。
+MCP操作は戦術管制向けとWorker向けに分けるが、同じ接続へ公開する。
 
-## 標準入出力でのprofile選択
+Worker向け操作ではMission IDとAction IDを必須にし、そのMissionに関連する局所情報と状態だけを扱う。
 
-現行の標準入出力接続では、環境変数でprofileを選ぶ。
+この制約はWorkerが局所問題から外れにくくするが、戦術管制向け操作の呼び出しを技術的に禁止しない。
+
+初期実装の役割分離は、Mission、SubAgentへの指示、MCP操作の入力制約による論理的な分離である。
+
+Agent基盤がSubAgentごとのMCPツール制限へ対応した場合は、戦術管制向け操作とWorker向け操作を別profileとして公開できる。
+
+profile分離は将来の選択肢であり、初期実装の前提にはしない。
+
+## Missionの構造
+
+Missionは実行コマンドそのものではなく、Workerが処理する局所問題を表す。
 
 ```json
 {
-  "mcpServers": {
-    "sonobat-tactical": {
-      "command": "sonobat",
-      "env": {
-        "SONOBAT_MCP_PROFILE": "tactical"
-      }
-    },
-    "sonobat-worker": {
-      "command": "sonobat",
-      "env": {
-        "SONOBAT_MCP_PROFILE": "worker"
-      }
-    }
-  }
+  "actionId": "action-123",
+  "waveId": "wave-4",
+  "kind": "endpoint_discovery",
+  "objective": "対象サービスの未発見Endpointを列挙する",
+  "targets": [
+    { "type": "node", "id": "service-456" }
+  ],
+  "knownFactNodeIds": ["host-123", "service-456"],
+  "expectedOutputs": ["artifact", "endpoint_nodes", "execution_result"],
+  "stopConditions": [
+    "Engagementの対象範囲を外れる",
+    "追加の承認が必要になる"
+  ]
 }
 ```
 
-環境変数を省略した場合は起動を拒否する。
+Missionには次の情報を持たせる。
 
-`tactical` と `worker` 以外の値を指定した場合も起動を拒否する。
+- Action IDとWave ID
+- Actionの種類
+- 自然言語で記述した目的
+- 対象を示す型付き参照の配列
+- Workerへ提示する既知の事実を表すNode IDの配列
+- 期待する出力
+- 停止条件
+- 親Action ID
 
-profileを必須にすると、すべてのMCP接続で役割が明示され、誤って全操作を公開する経路が残らない。
+実行ファイルと引数はMissionの自由記述から組み立てない。
 
-標準入出力接続では、各MCPクライアントが別々のSonobatプロセスを起動する。
+Worker側の許可された実行方法か、Action種類ごとの検証済み変換によって決める。
 
-各プロセスは同じ `SONOBAT_DB_PATH` を指定することで、同じSQLiteデータベースを共有する。
+## グラフの粒度
 
-この構成で書き込み競合が問題になった場合は、単一のSonobatへ接続するHTTP構成を別段階で検討する。
+現行のService Nodeは、Host、Transport、Portの組で識別する。
 
-標準入出力でのprofile選択は、Agentが役割を外れて操作することを防ぎやすくする仕組みであり、認証境界ではない。
+HTTP Endpoint Nodeは、Service、Method、Pathの組で識別する。
 
-同じ利用者が接続設定を変更できる環境では、別のprofileへ接続できるためである。
+この粒度は、スキャンで観測した事実を重複なく保存する用途には合っている。
 
-将来HTTP接続を追加する場合は、認証した接続主体へprofileを割り当て、クライアントから送られたprofile名だけを信用しない。
+しかし、Missionの対象をService一件へ固定すると、Host全体、複数Service、特定Endpoint、特定Input、攻撃経路全体を扱えない。
 
-## Workerへ渡す局所情報
+Missionは特定のNode種類へ固定せず、`targets` で一件以上の対象を参照する。
 
-Workerが全体検索を使わずにActionを処理できるように、SonobatはAction単位の情報を返す。
+`targets` の各要素には対象の種類とIDを持たせる。
 
-この情報を**Action Context**と呼ぶ。
+初期実装では `node`、`finding`、`action` を対象の種類として認める。
+
+Findingは運用テーブルにあり、ActionはAction Queueにあるため、すべての対象をNode IDとして表すことはできない。
+
+| Missionの例 | 対象Node |
+|---|---|
+| HostのServiceを列挙する | Host |
+| 一つのServiceからEndpointを探す | Service |
+| 複数のWeb Serviceを比較する | 複数のService |
+| Endpointの入力を探す | Endpoint |
+| Inputの値を検証する | Input |
+| Findingを再検証する | Findingと関連するVulnerability Node |
+| 攻撃経路を検証する | 経路を構成する複数のNode |
+
+PortはServiceの属性であり、Missionの最上位単位にはしない。
+
+同じPortでもHostが異なれば別のServiceであり、同じServiceでも複数のEndpointとInputを持つためである。
+
+Mission専用に対象そのものを複製せず、型付き参照によって既存のNode、Finding、Actionを指す。
+
+Action Contextを作るときに、`targets` から必要なNode、隣接Edge、Finding、先行Actionを取得する。
+
+## HTTPデータモデルの粒度
+
+現行モデルではServiceをHost、Transport、Portの組で識別する。
+
+Serviceが表すのはネットワーク上の接続点であり、この識別方法は維持する。
+
+しかし、一つのHTTP Serviceは複数のHost名とWebアプリケーションを提供できる。
+
+現行Endpointの自然キーはService、Method、Pathの組であるため、同じService上の異なるHost名に同じPathがあると一つのEndpointへ畳み込まれる。
+
+現行Inputの自然キーもService、Location、Nameの組であるため、異なるEndpointにある同名Inputを区別できない。
+
+この問題を解くため、ServiceとEndpointの間に**HTTP Origin**を表すNodeを置く。
+
+HTTP OriginはScheme、Host名、Portの組を表す。
+
+```text
+Host
+ └─ Service（tcp/443）
+     ├─ HTTP Origin（https://www.example.test:443）
+     │   └─ Endpoint（GET /admin）
+     │       └─ Input（query: id）
+     └─ HTTP Origin（https://api.example.test:443）
+         └─ Endpoint（GET /admin）
+             └─ Input（query: id）
+```
+
+Endpointの自然キーはHTTP Origin、Method、Pathの組へ変更する。
+
+Endpoint固有のInputはEndpoint、Location、Nameの組で識別する。
+
+複数のEndpointで同じ入力概念を共有したい場合は、同一Nodeへ畳み込まず、別の関連Edgeまたは共通概念Nodeで表現する。
+
+既存の `vhost` をHTTP Originへ拡張するか、新しい `http_origin` Nodeを追加するかはMigration設計で決める。
+
+SchemeとPortを含まない現行 `vhost` はHTTP Originと同じ意味ではないため、名前だけを置き換えることはできない。
+
+HTTP以外のServiceは、現時点ではService単位のまま扱う。
+
+共有フォルダー、データベース、認証Realmなど、Service配下の資源を区別する必要が生じたProtocolについてだけNodeを追加する。
+
+## Action Context
+
+WorkerがMissionを処理するためにSonobatから取得する局所情報を**Action Context**と呼ぶ。
 
 Action Contextには次の情報を含める。
 
-- Actionの目的、種類、引数
-- 親Action
-- 対象となるHost、Service、Endpoint
+- Mission
+- 対象Node
+- Missionの種類に応じた隣接NodeとEdge
 - 関連するObservationとArtifact
+- 既知のFinding
 - Engagementの対象範囲と実行規約
-- 既知の結果と重複を避けるための情報
+- 親Actionと先行する実行結果
 
-WorkerはAction Contextから局所問題を処理し、Engagement全体を検索して次の戦術を決めない。
+Action Contextはグラフ全体を返さない。
 
-Action Contextの内容はActionの種類に応じて絞り込み、対象と無関係な認証情報やArtifactを返さない。
+Missionの種類と対象Nodeから必要な範囲を決め、対象と無関係な認証情報やArtifactを除外する。
 
-## Actionの取得方法
+## Waveの構造
 
-Workerの起動方法をSonobatが定めないため、Actionの取得方法は二つ用意する。
-
-戦術管制などの外部クライアントがWorkerへAction IDを渡す場合、Workerは指定されたActionを取得する。
+WaveはRunの中に作成する。
 
 ```text
-claim_action(actionId, workerId)
+Run
+ ├─ Wave 1
+ │   ├─ Action A
+ │   ├─ Action B
+ │   └─ Action C
+ ├─ Wave 2
+ │   ├─ Action D
+ │   └─ Action E
+ └─ Wave 3
+     └─ Action F
 ```
 
-常駐Workerが次の局所問題を探す場合、Workerは処理可能なActionをAction Queueから取得する。
+Waveには次の情報を持たせる。
 
-```text
-poll_action(workerId, kinds)
-```
+- Engagement IDとRun ID
+- Wave番号
+- 作成時点の世界状態を識別する情報
+- 状態
+- 作成日時と完了日時
 
-`poll_action` はWorkerへ具体的なActionを提示し、局所問題へ誘導する入口として残す。
+Actionには `wave_id` を追加し、どの判断時点で作られたMissionかを追跡する。
 
-どちらの操作も取得者と取得期限を記録し、同じActionを複数のWorkerへ同時に渡さない。
+Waveの状態は `planned`、`running`、`completed`、`partial`、`canceled` とする。
 
-## Workerの実行を始める主体
-
-SonobatはWorkerを起動しないため、Workerの実行開始には外部の主体が必要になる。
-
-戦術管制を担当するAgentが別のAgentを起動できる場合は、起動時にAction IDと `worker` profileの接続設定を渡す。
-
-常駐Workerを使う場合は、プロセス管理機構がWorkerを起動し、Worker自身が `poll_action` を呼ぶ。
-
-複数のAgent製品を使い分ける必要が生じた場合は、ActionとWorkerを対応付ける外部Dispatcherを置ける。
-
-これらはMCPクライアント側の構成であり、Sonobatの実装範囲には含めない。
-
-## 世界状態
-
-戦術管制とWorkerが判断に使う情報は、いずれもSonobatに保存する。
-
-次の情報が「世界状態」を構成する。
-
-| 情報 | 内容 |
-|---|---|
-| AttackDataGraph | 対象、サービス、接続先、入力、認証情報、脆弱性 |
-| Artifact | ツール出力とグラフ更新の証跡 |
-| Engagement | 対象範囲と実行規約 |
-| Run | 一回の実行単位 |
-| Action Queue | 未処理、処理中、完了した作業とその親子関係 |
-| 実行履歴 | 実行者、入出力、終了状態、エラー、所要時間 |
-| Finding | 発見事項と現在の状態 |
-
-Action Queueは当面Sonobatの一部としてSQLiteに保存する。
-
-外部メッセージブローカーは、Actionの状態と実行履歴を二つのシステム間で同期する必要が生じるため、初期実装では導入しない。
+一つ以上のActionが失敗しても、他のActionの結果を利用できる場合は `partial` とする。
 
 ## Actionの親子関係
 
-戦術管制が投入する作業を**起点Action**と呼ぶ。
+戦術管制がWaveへ登録するActionを**起点Action**と呼ぶ。
 
-Workerが起点Actionまたは別の子Actionから派生させた作業を**子Action**と呼ぶ。
+WorkerがMissionの処理中に派生させたActionを**子Action**と呼ぶ。
 
-```text
-起点Action：Web攻撃面を調べる
- ├─ 子Action：ffufで接続先を探す
- │   ├─ 子Action：/adminの入力項目を調べる
- │   └─ 子Action：/adminをnucleiで検査する
- └─ 子Action：仮想ホストを探す
-```
+子Actionは親と同じEngagementとRunを継承する。
 
-Workerは作業中に追加調査が必要だと判断した場合、現在のActionを親として子Actionを登録できる。
+子Actionは原則として親と同じWaveへ属するが、戦術管制の再判断が必要な場合はQueueへ残し、次のWaveで採用する。
 
-子Actionには次の制約を設ける。
+初期実装では、Workerが作成した子Actionを自動実行しない。
 
-- `parent_action_id` に現在のActionを指定する
-- 親と同じ `engagement_id` を使う
-- 原則として親と同じ `run_id` を使う
-- 親の対象範囲を超えない
-- 同じ内容の実行中Actionを重複して投入しない
+戦術管制が世界状態と子Actionを確認し、実行するActionを次のWaveへ登録する。
 
-親Actionは、自身の処理結果を記録した時点で完了とする。
+この扱いにより、Workerが局所問題の範囲を超えてSubAgentを増殖させることを防ぐ。
 
-子Actionの完了待ちと結果集約は戦術管制が世界状態を見て判断するため、初期実装では `waiting_children` のような状態を追加しない。
-
-## Actionの状態遷移
-
-初期実装では、現行スキーマの状態を維持する。
+## 状態更新の流れ
 
 ```text
-queued ──取得──> running ──完了──> succeeded
-  │                 │
-  │                 ├─再試行──> queued
-  │                 ├─失敗────> failed
-  │                 └─中止────> canceled
-  └─中止─────────────────────> canceled
-```
-
-WorkerがActionを取得すると、Sonobatは取得者と取得期限を記録する。
-
-Workerは処理を続ける間、必要に応じて取得期限を更新する。
-
-取得期限が切れたActionは、試行回数が残っている場合に限り、別のWorkerが再取得できる。
-
-Workerは完了または失敗を記録するときに、対応する実行履歴も残す。
-
-## MCPを介した状態更新
-
-```text
-1. 戦術管制がtactical profileで全体状況を読む
-2. 戦術管制が起点Actionを投入する
-3. Workerがworker profileでActionを取得する
-4. WorkerがAction Contextを読む
-5. Workerが対象範囲を確認してツールを実行する
-6. Workerが実行履歴とArtifactを記録する
-7. Workerがツール出力をSonobatへ取り込む
-8. Workerが必要に応じて子Actionを投入する
-9. WorkerがActionを完了または失敗にする
-10. 戦術管制が更新後の世界状態から次のActionを決める
+1. 戦術管制が世界状態を読む
+2. 戦術管制がWaveとMissionを登録する
+3. 戦術管制がMission IDを渡してSubAgentを起動する
+4. WorkerがMissionとAction Contextを取得する
+5. Workerがツールを実行する
+6. Workerが実行履歴、Artifact、取り込み結果を登録する
+7. Workerが必要に応じて子Actionを登録する
+8. WorkerがActionを完了または失敗にする
+9. 戦術管制がWaveの結果と更新後の世界状態を読む
+10. 戦術管制が次のWaveを作る
 ```
 
 ## 現行実装との差分
 
-現行のv0.5.2は、すべてのMCPツールとResourceを一つの接続へ公開する。
+現行のv0.5.2にはRun、Action Queue、`parent_action_id`、実行履歴、Artifact、AttackDataGraphがある。
 
-Action Queueには優先順位、重複排除、試行回数、取得者、取得期限、`parent_action_id` がある。
+Actionの目的と対象は自由形式の `params_json` に保存できるが、Missionとして検証するスキーマはない。
 
-`poll_action` は一件のActionをトランザクション内で取得できるが、Actionの種類を指定できず、期限切れActionを回収しない。
+Waveを保存するテーブルと、ActionをWaveへ関連付ける列はない。
 
-実行履歴のRepositoryは作成と完了を実装しているが、MCPの `ops` は実行履歴の取得と一覧だけを公開する。
+WorkerがMission単位の局所情報を取得するMCP操作もない。
+
+実行履歴のRepositoryは作成と完了を実装しているが、MCPでは取得と一覧だけを公開する。
 
 `ingest_file` はArtifactを作成できるが、Engagement、Run、Action実行との関連を保存しない。
 
-## Sonobatで最初に実装する範囲
+## Sonobatで実装する範囲
 
-### MCP profile
+### Mission
 
-- `tactical` と `worker` のprofileを定義する
-- MCPサーバー作成時にprofileを受け取る
-- profileごとに登録するツール、操作、Resourceを分ける
-- `ops` の入力スキーマと処理をprofileごとに分ける
-- `SONOBAT_MCP_PROFILE` で標準入出力接続のprofileを選ぶ
-- profile未指定時は起動を拒否する
-- 不正なprofile名を起動時に拒否する
+- MissionのZodスキーマを定義する
+- `params_json` へMissionを保存し、読み書き時に検証する
+- `targets` の型付き参照と `knownFactNodeIds` が存在することを検証する
+- 対象がEngagementの対象範囲に含まれることを検証する
+- MissionとAction Contextを取得するMCP操作を追加する
 
-### Worker向け操作
+### HTTPデータモデル
 
-- `claim_action` を追加する
-- `poll_action` に処理可能なAction種類の指定を追加する
-- Action Contextを取得する操作を追加する
-- 取得中のWorkerだけが取得期限を更新できる操作を追加する
-- 取得者が一致しない完了要求と失敗要求を拒否する
-- 期限切れActionを再取得可能な状態へ戻す
-- 試行回数が上限に達したActionを失敗として扱う
+- HTTP Originを表すNodeとEdgeを定義する
+- HTTP OriginをScheme、Host名、Portの組で識別する
+- EndpointをHTTP Origin、Method、Pathの組で識別する
+- Endpoint固有のInputをEndpoint、Location、Nameの組で識別する
+- 既存のService配下にあるEndpointとInputを移行するMigrationを追加する
+- ffufとnucleiの正規化処理でHTTP Originを解決する
+- Virtual Host探索結果をHTTP Originへ関連付ける
 
-### 子Action
+### Wave
 
-- 親から `engagement_id` と `run_id` を継承する子Action投入操作を追加する
-- 親Actionの存在を検証する
-- 親子のEngagementとRunが一致することを検証する
-- 親の対象範囲を超える子Actionを拒否する
-- 直接の子Action一覧とActionの系統を取得できるようにする
+- Waveを保存する新しいMigrationを追加する
+- Actionへ `wave_id` を追加する
+- Waveの作成、開始、完了、中止、一覧を扱うRepositoryを追加する
+- WaveとMissionを登録するMCP操作を追加する
+- WaveごとのActionと実行結果を取得するMCP操作を追加する
+
+### MCP操作
+
+- 戦術管制向け操作とWorker向け操作を区別できる名前と入力スキーマにする
+- Worker向け操作でMission IDとAction IDを必須にする
+- Worker向け操作がMission外のAction、Node、Findingを更新しないことを検証する
+- 一つのMCP接続で戦術管制とSubAgentの双方が必要な操作を利用できるようにする
+- 将来profileを追加できるよう、共通処理をMCP登録部分から分離する
 
 ### 実行履歴とArtifact
 
@@ -338,30 +363,34 @@ Action Queueには優先順位、重複排除、試行回数、取得者、取�
 - 取り込んだArtifactをEngagement、Run、Action実行へ関連付ける
 - Actionの完了または失敗と実行履歴の終了を一つのトランザクションで保存する
 
+### 子Action
+
+- 親からEngagementとRunを継承する子Action登録操作を追加する
+- 親Actionと対象Nodeの存在を検証する
+- 子Actionを自動実行せず、戦術管制が次のWaveへ採用できる状態で保存する
+- 親子関係とActionの系統を取得できるようにする
+
 ### テスト
 
-- profileごとに公開されるツール、操作、Resourceを検証する
-- Worker profileから戦術管制用の操作を呼べないことを検証する
-- profile未指定時に起動を拒否することを検証する
-- `tactical` と `worker` 以外のprofileを拒否することを検証する
-- `claim_action` と `poll_action` の取得競合を検証する
-- Action種類による取得対象の絞り込みを検証する
-- 取得期限の更新と期限切れ後の再取得を検証する
-- 取得者が異なる更新、完了、失敗の拒否を検証する
-- 不正な親子関係と対象範囲外の子Actionを検証する
-- ArtifactからAction実行までの由来を検証する
-- 実行履歴の終了とActionの状態更新が同時に成功または失敗することを検証する
+- Missionスキーマと型付き対象参照の検証を行う
+- Host、Service、Endpoint、Input、Finding、複数対象を指定したMissionを検証する
+- 同じPort上の異なるHTTP Originにある同一Pathを区別できることを検証する
+- 異なるEndpointにある同名Inputを区別できることを検証する
+- Waveの状態遷移とActionの関連付けを検証する
+- 戦術管制向け操作とWorker向け操作の入力範囲を検証する
+- Worker向け操作がMission外の状態を変更できないことを検証する
+- Workerが対象外NodeのAction Contextを取得できないことを検証する
+- 実行履歴とArtifactからAction、Wave、Runまでの由来を検証する
+- 子Actionが親のEngagementとRunを継承することを検証する
 
-Workerによるコマンド実行、戦術管制の判断、Workerの起動、MCPクライアントの実装は、この範囲に含めない。
-
-HTTP接続、PostgreSQL対応、外部メッセージブローカーも、この範囲に含めない。
+SubAgentの起動、戦術管制の判断、Workerによるコマンド実行、MCPクライアントの実装はSonobatの範囲に含めない。
 
 ## 未決事項
 
-次の五点は、Sonobatの実装へ着手する前に決める必要がある。
+次の五点は実装前に決める必要がある。
 
-1. `tactical` と `worker` の双方に公開する共通Resourceをどこまで認めるか。
-2. `poll_action` が単一のAction種類と複数のAction種類のどちらを受け取るか。
-3. 期限切れActionを取得処理の中で回収するか、専用MCP操作で回収するか。
-4. 標準出力と標準エラーをファイルパスで登録するか、MCPの内容として登録するか。
-5. Actionの完了と実行履歴の終了を一つのMCP操作にするか、別々の操作にするか。
+1. Wave作成時点の世界状態を、時刻、連番、監査Event IDのどれで識別するか。
+2. Workerが登録した子Actionを同じWaveへ追加できる条件を設けるか、常に次のWave候補とするか。
+3. Action Contextで辿るEdgeの種類と深さをAction種類ごとに固定するか。
+4. Missionの期待する出力と停止条件を列挙値にするか、自然言語を許可するか。
+5. 既存の `vhost` をHTTP Originへ拡張するか、新しい `http_origin` Nodeを追加するか。
