@@ -12,7 +12,7 @@ Issue 34でMissionとArtifact Treeを中心とする構成へ変更し、Issue 3
 - Attack Data Graph：Credentialを含む型付きNodeとEdge
 - HTTP Graph：Network Endpoint、HTTP Origin、Web Endpoint
 - 型定義：Node型とEdge型をv6 Migrationの登録表へ保存
-- Action Context：Actionごとに対象Node、Edgeの種類、深さを指定して取得
+- Action Context：対象Graph、scope、policy、親Action、Execution、Observation、Artifact、Findingを取得
 - Parser：nmap、ffuf、nucleiの専用Parserとツール固有取り込みを削除
 - Propose：特定ツール名を含まないAction種類へ変更
 - Worker lifecycle：Executionの開始、Artifact登録、ExecutionとActionの原子的な終了

@@ -249,7 +249,7 @@ Mission：Webの攻撃面を明らかにする
 
 WorkerがActionを処理するためにSonobatから取得する局所情報を**Action Context**と呼ぶ。
 
-Action Contextには次の情報を含める。
+Action Contextには次の情報を含め、Issue 42で実装した。
 
 - Actionと所属するMission
 - 対象Node

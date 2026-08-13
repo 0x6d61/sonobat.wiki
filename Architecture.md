@@ -130,9 +130,13 @@ Action ContextはWorkerが一つのActionを処理するために取得する局
 
 `missions` MCP toolの `context` 操作は、Action、Mission、対象Node、関連Edgeを返す。
 
+Action ContextにはEngagementのscopeとpolicy、親Action、先行Execution、Observation、Artifact、Findingも含める。
+
 取得するEdgeの種類と深さはAction種類へ固定しない。
 
 呼び出しごとに対象Node、Edgeの種類、深さを指定する。
+
+Credential Nodeと `secret` に分類されたArtifactは、明示的に要求しない限り返さない。
 
 ## Parserを持たない入力
 
