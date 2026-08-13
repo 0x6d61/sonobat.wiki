@@ -43,9 +43,13 @@ Missionに属するActionと、Actionから派生した子Actionの構造を**Mi
 
 Action、Execution、Artifactの由来を追跡する構造を**Artifact Tree**と呼ぶ。
 
-WorkerまたはAdapterがArtifactから読み取った事実を**Observation**と呼ぶ。
+WorkerがArtifactから読み取った事実を**Observation**と呼ぶ。
 
 Observationを根拠として管理する、対応または報告の対象を**Finding**と呼ぶ。
+
+ペネトレーションテスト中に発見した認証情報を**Credential**と呼ぶ。
+
+CredentialはAttack Data GraphのNodeとして保存し、Artifact Treeから発見の根拠を追跡する。
 
 Actionを処理するSubAgentの役割を**Worker**と呼ぶ。
 
@@ -76,6 +80,8 @@ Mission Treeは、何を目的として、どの作業を実行したかを表�
 Attack Data Graphは、何を発見し、対象同士がどのように関係するかを表す。
 
 Artifact Treeは、どの実行結果から情報を読み取ったかを表す。
+
+CredentialはAttack Data Graphに属し、Observationを介して根拠となるArtifactへ関連付ける。
 
 ## SonobatとAgentの境界
 
@@ -178,7 +184,9 @@ Missionには次の情報を持たせる。
 
 Missionの状態は、配下のActionがすべて完了したことだけでは決めない。
 
-戦術管制がAttack Data Graph、Finding、Artifactを確認し、達成条件を満たしたか判断する。
+Missionの達成は戦術管制がAttack Data Graph、Finding、Artifactを確認して判断する。
+
+SonobatはMissionの達成条件を機械的に判定しない。
 
 ## Actionの構造
 
@@ -253,7 +261,9 @@ Action Contextには次の情報を含める。
 
 Action ContextはAttack Data Graph全体を返さない。
 
-Actionの種類と対象から必要な範囲を決め、対象と無関係な認証情報やArtifactを除外する。
+取得するEdgeの種類と深さはAction種類へ固定せず、Actionごとの要求と対象範囲から決める。
+
+対象と無関係なCredentialやArtifactはAction Contextから除外する。
 
 ## Artifact TreeとObservation
 
@@ -271,24 +281,21 @@ Artifactは原文を保持し、Artifactを解釈した結果はObservationと�
 
 Observationには、内容、対象への参照、根拠となるArtifact ID、登録主体、確信度を持たせる。
 
-同じArtifactを異なるWorkerまたはAdapterが再解釈した場合も、原文を失わずにObservationを比較できる。
+同じArtifactを異なるWorkerが再解釈した場合も、原文を失わずにObservationを比較できる。
 
 Attack Data GraphのNodeとEdge、およびFindingから根拠となるObservationを追跡できるようにする。
 
-## ParserとAdapter
+Observationの保存と、対応するNode、Edge、Findingへの反映は一つのトランザクションで行う。
+
+## WorkerによるArtifactの解釈
 
 Sonobat Coreはnmap、ffuf、nucleiなどのツール名と出力形式を知らない。
 
-専用ParserはSonobat Coreの必須機能とせず、ArtifactをObservationへ変換する決定的なAdapterとして分離する。
-
-LLMを使うWorkerも、未知の形式を解釈してObservationを登録できる。
+WorkerはArtifactの形式を解釈してObservationを登録する。
 
 ```text
 Artifact
- ├─ nmap Adapter
- ├─ ffuf Adapter
- ├─ nuclei Adapter
- └─ LLM Worker
+ └─ Worker
         │
         ▼
    Observation
@@ -297,11 +304,9 @@ Artifact
         └─ Finding
 ```
 
-既知の形式はAdapterによって同じ入力から同じObservationを生成できる。
+Observationには根拠となるArtifactと登録主体を残す。
 
-未知の形式はLLM Workerが扱い、Observationに根拠となるArtifactと登録主体を残す。
-
-既存Parserを削除するか、外部Adapterとして移動するかは実装計画で決める。
+既存のnmap、ffuf、nuclei Parserとツール固有の取り込み処理は削除する。
 
 ## Attack Data Graphの拡張性
 
@@ -310,6 +315,8 @@ Attack Data Graphは型付きのNodeとEdgeを維持する。
 型をなくして任意のJSONだけを保存すると、検索、重複排除、経路探索の意味が一定しないためである。
 
 Node型とEdge型は追加できるようにし、Sonobat Coreを特定のツールや固定的な攻撃手順へ結び付けない。
+
+Node型とEdge型の追加および意味の変更はMigrationで定義する。
 
 PortはHost配下の固定的な階層ではなく、Network Endpointの属性として扱う。
 
@@ -328,6 +335,24 @@ HTTP以外のProtocolについても、必要なNode型とEdge型を拡張とし
 
 MissionとActionの対象は特定のNode型へ固定せず、型付き参照によってNode、Finding、Actionを指す。
 
+### Credential
+
+Credentialはパスワード、トークン、APIキー、秘密鍵、ハッシュなど、ペネトレーションテスト中に発見した認証情報を表すNodeである。
+
+CredentialとPrincipal、認証先、到達可能な資源の関係はEdgeで表す。
+
+```text
+Artifact
+ └─ Observation ─ asserts → Credential
+                              ├─ belongs_to → Principal
+                              ├─ valid_for → Service
+                              └─ grants_access_to → Resource
+```
+
+Credential NodeはAttack Data Graphの一部として検索と経路探索の対象にする。
+
+Artifact TreeはCredentialを発見した根拠を保持する。
+
 ## 処理の流れ
 
 ```text
@@ -336,7 +361,7 @@ MissionとActionの対象は特定のNode型へ固定せず、型付き参照に
 3. 戦術管制がAction IDを渡してSubAgentを起動する
 4. WorkerがActionとAction Contextを取得する
 5. Workerがツールを実行し、ExecutionとArtifactを登録する
-6. WorkerまたはAdapterがArtifactを解釈し、Observationを登録する
+6. WorkerがArtifactを解釈し、Observationを登録する
 7. SonobatがObservationをAttack Data GraphまたはFindingへ関連付ける
 8. Workerが必要に応じて子Actionを登録する
 9. WorkerがActionを完了または失敗にする
@@ -402,12 +427,11 @@ Observationを独立して保存し、ArtifactからGraph更新までの由来�
 - 一つのMCP接続で戦術管制とSubAgentの双方が必要な操作を利用できるようにする
 - 将来profileを追加できるよう、共通処理をMCP登録部分から分離する
 
-### Adapterとの境界
+### Parserの削除
 
 - Sonobat Coreが受け取るObservationの共通スキーマを定義する
-- AdapterがArtifactを読み、Observationを登録するためのMCP操作を追加する
-- Sonobat Coreからツール固有の形式判定とParser呼び出しを分離する
-- 既存のnmap、ffuf、nuclei Parserを外部Adapterへ移す手順を決める
+- WorkerがArtifactを読み、Observationを登録するためのMCP操作を追加する
+- 既存のnmap、ffuf、nuclei Parserとツール固有の取り込み処理を削除する
 
 ### テスト
 
@@ -421,14 +445,13 @@ Observationを独立して保存し、ArtifactからGraph更新までの由来�
 - 同じPort上の異なるHTTP Originにある同一Pathを区別できることを検証する
 - 異なるWeb Endpointにある同名Inputを区別できることを検証する
 
-SubAgentの起動、戦術管制の判断、Workerによるコマンド実行、MCPクライアント、外部Adapterの実装はSonobatの範囲に含めない。
+SubAgentの起動、戦術管制の判断、Workerによるコマンド実行、MCPクライアントの実装はSonobatの範囲に含めない。
 
-## 未決事項
+## 確定した方針
 
-次の五点は実装前に決める必要がある。
-
-1. Missionの達成を戦術管制だけが確定するか、達成条件の一部をSonobatが機械的に判定するか。
-2. Action Contextで辿るEdgeの種類と深さをAction種類ごとに固定するか。
-3. Observationをそのまま保存してからGraphへ反映するか、登録と反映を一つのトランザクションにするか。
-4. Node型とEdge型の拡張規約を設定ファイルで定義するか、Migrationで定義するか。
-5. 既存Parserを同じRepository内のAdapterとして残すか、別Packageへ移すか。
+- Missionの達成は戦術管制が判断する
+- Action Contextで取得するEdgeの種類と深さはAction種類へ固定しない
+- Observationの保存とAttack Data Graphへの反映は一つのトランザクションで行う
+- Node型とEdge型の追加および変更はMigrationで定義する
+- 既存のnmap、ffuf、nuclei Parserは削除する
+- CredentialはAttack Data GraphのNodeとし、Artifact Treeから発見の根拠を追跡する
