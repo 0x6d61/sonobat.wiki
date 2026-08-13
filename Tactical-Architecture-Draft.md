@@ -393,7 +393,7 @@ Observationを独立して保存し、ArtifactからGraph更新までの由来�
 - Actionへ `mission_id` を追加する
 - Missionの作成、取得、更新、完了を扱うMCP操作を追加する
 - Actionの入力を検証するZodスキーマを定義する
-- Actionの型付き対象参照が存在し、Missionの対象範囲に含まれることを検証する
+- Actionの型付き対象参照が存在し、MissionとEngagementの対象範囲に含まれることを検証する（実装済み）
 - Mission TreeとAction Contextを取得するMCP操作を追加する
 - 子Actionへ親のEngagement、Run、Missionを継承する
 - 子Actionを自動実行せず、戦術管制が採用できる状態で保存する

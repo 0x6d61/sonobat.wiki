@@ -6,6 +6,7 @@ Issue 34でMissionとArtifact Treeを中心とする構成へ変更し、Issue 3
 
 - DB：SQLite（better-sqlite3）、Migration v0からv8
 - Mission：目的、対象、達成条件、停止条件、状態を保存
+- Target validation：型付き参照、参照先、Engagement所属、NodeとHostのscopeを検証
 - Action：`mission_id` と `parent_action_id` によるMission Tree
 - Artifact Tree：Action、Execution、Artifact、Observationの由来を保存
 - Observation：保存とNode、Edge、Findingへの関連付けを一つのトランザクションで実行

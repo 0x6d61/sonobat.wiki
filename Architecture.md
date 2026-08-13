@@ -68,6 +68,10 @@ Actionの `parent_action_id` は作業が派生した経緯を表す。
 
 Missionの達成は戦術管制が判断し、Sonobatは達成条件を機械的に判定しない。
 
+MissionとActionの対象は `node`、`finding`、`action` の型付き参照として検証する。
+
+参照先の存在、Engagement所属、明示されたNodeまたはHostのscopeを登録時に検証する。
+
 ## Attack Data Graph
 
 Attack Data Graphは型付きの `nodes` と `edges` で構成する。
