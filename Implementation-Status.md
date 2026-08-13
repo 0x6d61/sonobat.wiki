@@ -1,33 +1,39 @@
 # 実装状況と目標アーキテクチャ
 
-## 現在の実装（v0.5.2）
+## Issue 34の実装
 
-- DB: SQLite（better-sqlite3）、graph-native な `nodes` / `edges` と運用テーブル
-- Migration: v0〜v5。`PRAGMA user_version` で管理
-- Parser: nmap XML、ffuf JSON、nuclei JSONL
-- Engine: normalize、ingest、欠損駆動 propose、HackTricks の増分 index
-- Graph query: recursive CTE と 6 種類の attack-path preset
-- Repository: node、edge、graph query、technique doc、engagement、run、action queue、
-  action execution、finding、risk snapshot
-- MCP: stdio transport、8 tools、4 resources
+Issue 34のfeature branchでは、MissionとArtifact Treeを中心とする構成へ変更している。
 
-MCP tools は `query`、`mutate`、`ingest_file`、`propose`、`search_kb`、`index_kb`、
-`ops`、`findings`。`ops` が engagement/run/action/execution を扱い、`findings` が finding と
-risk snapshot を扱う。
+- DB：SQLite（better-sqlite3）、Migration v0からv6
+- Mission：目的、対象、達成条件、停止条件、状態を保存
+- Action：`mission_id` と `parent_action_id` によるMission Tree
+- Artifact Tree：Action、Execution、Artifact、Observationの由来を保存
+- Observation：保存とNode、Edge、Findingへの関連付けを一つのトランザクションで実行
+- Attack Data Graph：Credentialを含む型付きNodeとEdge
+- 型定義：Node型とEdge型をv6 Migrationの登録表へ保存
+- Action Context：Actionごとに対象Node、Edgeの種類、深さを指定して取得
+- Parser：nmap、ffuf、nucleiの専用Parserとツール固有取り込みを削除
+- Propose：特定ツール名を含まないAction種類へ変更
+- MCP：stdio transport、9 tools、4 resources
 
-## 目標アーキテクチャ（未実装）
+MCP toolsは `query`、`mutate`、`propose`、`search_kb`、`index_kb`、`ops`、
+`findings`、`missions`、`observe` である。
 
-次の拡張は方針であり、現在の実装済み機能として扱わないこと。
+`missions` はMissionの操作、Mission Tree、Action Contextを扱う。
 
-- stdio に加えて HTTP（MCP Streamable HTTP）で接続できるサーバー
-- SQLite / PostgreSQL を設定で選択できる DB adapter と migration
-- 同じ Sonobat を共有する Tactical Controller と Worker
-  - Tactical Controller は graph、run、queue、finding を読み、次の action を投入する
-  - Worker は action を lease し、許可されたコマンドを実行する
-  - Worker は execution、artifact、ingest 結果を Sonobat に記録する
+`observe` はArtifactの解釈結果を受け取り、ObservationとAttack Data Graphの変更を原子的に保存する。
+
+Missionの達成はSonobatが判定せず、戦術管制が確定する。
+
+WorkerによるArtifactの解釈とコマンド実行はSonobatの外部責務である。
+
+## 未実装の目標アーキテクチャ
+
+- stdioに加え、MCP Streamable HTTPで接続できるサーバー
+- SQLiteとPostgreSQLを設定で選択できるDB adapterとMigration
+- Agent基盤が対応した場合のMCP profile分離
 - scheduler、finding materializer、risk aggregator
 
-Runner/Worker によるコマンド実行は現時点では Sonobat の外部責務である。実装する際は、
-Sonobat の MCP Server 自体に任意コマンド実行を混在させず、queue lease と実行権限の境界を
-明示すること。
+SonobatのMCP Server自体には任意コマンド実行を追加しない。
 
+WorkerはActionを取得し、外部で許可されたコマンドを実行して、Execution、Artifact、ObservationをSonobatへ記録する。
