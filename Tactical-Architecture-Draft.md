@@ -54,7 +54,7 @@ Sonobatは戦術を決めず、外部コマンドを実行せず、Workerを起�
 
 ## profileの種類
 
-初期実装では `tactical`、`worker`、`full` の三つを用意する。
+`tactical` と `worker` の二つを用意する。
 
 ### tactical profile
 
@@ -92,14 +92,6 @@ Sonobatは戦術を決めず、外部コマンドを実行せず、Workerを起�
 - 自身が担当するActionと子Actionの参照
 
 `worker` profileでは、Engagement全体への無制限な検索、Action候補の生成、起点Actionの投入、他のActionの優先順位変更、Findingと危険度の全体操作を公開しない。
-
-### full profile
-
-`full` profileは現行のMCPツールをすべて公開する。
-
-既存利用者の後方互換性と保守作業のために残すが、戦術管制とWorkerを分離する運用では使用しない。
-
-`full` profileは役割分離を保証しないため、新しい接続設定では `tactical` または `worker` を明示する。
 
 ## profileによる制限の実装
 
@@ -142,7 +134,11 @@ Workerへ `ops` をそのまま公開すると、入力スキーマを通じて�
 }
 ```
 
-環境変数を省略した場合は、後方互換性のため `full` を使用する。
+環境変数を省略した場合は起動を拒否する。
+
+`tactical` と `worker` 以外の値を指定した場合も起動を拒否する。
+
+profileを必須にすると、すべてのMCP接続で役割が明示され、誤って全操作を公開する経路が残らない。
 
 標準入出力接続では、各MCPクライアントが別々のSonobatプロセスを起動する。
 
@@ -307,12 +303,12 @@ Action Queueには優先順位、重複排除、試行回数、取得者、取�
 
 ### MCP profile
 
-- `tactical`、`worker`、`full` のprofileを定義する
+- `tactical` と `worker` のprofileを定義する
 - MCPサーバー作成時にprofileを受け取る
 - profileごとに登録するツール、操作、Resourceを分ける
 - `ops` の入力スキーマと処理をprofileごとに分ける
 - `SONOBAT_MCP_PROFILE` で標準入出力接続のprofileを選ぶ
-- profile未指定時は `full` として既存利用者との後方互換性を維持する
+- profile未指定時は起動を拒否する
 - 不正なprofile名を起動時に拒否する
 
 ### Worker向け操作
@@ -346,7 +342,8 @@ Action Queueには優先順位、重複排除、試行回数、取得者、取�
 
 - profileごとに公開されるツール、操作、Resourceを検証する
 - Worker profileから戦術管制用の操作を呼べないことを検証する
-- profile未指定時の後方互換性を検証する
+- profile未指定時に起動を拒否することを検証する
+- `tactical` と `worker` 以外のprofileを拒否することを検証する
 - `claim_action` と `poll_action` の取得競合を検証する
 - Action種類による取得対象の絞り込みを検証する
 - 取得期限の更新と期限切れ後の再取得を検証する
