@@ -377,7 +377,7 @@ Missionを保存するテーブルと、ActionをMissionへ関連付ける列は
 
 Actionの目的と対象は自由形式の `params_json` に保存できるが、検証するActionスキーマはない。
 
-WorkerがAction単位のAction Contextを取得するMCP操作もない。
+WorkerがAction単位のAction Contextを取得するMCP操作は実装済みである。
 
 `ingest_file` はArtifactを作成できるが、Engagement、Run、Action、Executionとの関連を保存しない。
 

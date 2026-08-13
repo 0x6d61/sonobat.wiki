@@ -36,7 +36,7 @@ WorkerはSonobatの外部でArtifactを解釈し、Observationとして登録す
        └─────────────┼─────────────┘
                      │
                      ▼
-            SQLite（Migration v7）
+            SQLite（Migration v8）
                      ▲
                      │
                   Worker
@@ -81,6 +81,14 @@ Credentialはペネトレーションテスト中に発見した認証情報を�
 CredentialとService、Endpointなどの関係はEdgeで表す。
 
 Credentialを発見した根拠はObservationからArtifact Treeへ追跡する。
+
+Network EndpointはHost、Transport、Portの組で識別する。
+
+HTTP OriginはNetwork Endpoint、Scheme、Host名、Portの組で識別する。
+
+Web EndpointはHTTP Origin、Method、Pathの組で識別する。
+
+Migration v8は既存ServiceとEndpointを残しながら新モデルのNodeとEdgeを作成する。
 
 ## Artifact Tree
 
@@ -156,6 +164,8 @@ Migration v6はMission、ActionのMission所属、Observationの由来、Node型
 
 Migration v7はArtifactへMission、Action、Media Type、機密区分を追加する。
 
+Migration v8はNetwork Endpoint、HTTP Origin、Web Endpointと関連Edgeを追加する。
+
 ## MCP interface
 
 現在はstdio transportのみを提供する。
@@ -191,7 +201,7 @@ src/
 ├── index.ts
 ├── db/
 │   ├── migrate.ts
-│   ├── migrations/       # v0からv7
+│   ├── migrations/       # v0からv8
 │   └── repository/       # Mission、Action、Observation、Graph、Operation
 ├── engine/               # propose、KB index、Git、data-dir
 ├── mcp/

@@ -4,12 +4,13 @@
 
 Issue 34でMissionとArtifact Treeを中心とする構成へ変更し、Issue 36でWorker向けの実行ライフサイクルを追加している。
 
-- DB：SQLite（better-sqlite3）、Migration v0からv7
+- DB：SQLite（better-sqlite3）、Migration v0からv8
 - Mission：目的、対象、達成条件、停止条件、状態を保存
 - Action：`mission_id` と `parent_action_id` によるMission Tree
 - Artifact Tree：Action、Execution、Artifact、Observationの由来を保存
 - Observation：保存とNode、Edge、Findingへの関連付けを一つのトランザクションで実行
 - Attack Data Graph：Credentialを含む型付きNodeとEdge
+- HTTP Graph：Network Endpoint、HTTP Origin、Web Endpoint
 - 型定義：Node型とEdge型をv6 Migrationの登録表へ保存
 - Action Context：Actionごとに対象Node、Edgeの種類、深さを指定して取得
 - Parser：nmap、ffuf、nucleiの専用Parserとツール固有取り込みを削除
