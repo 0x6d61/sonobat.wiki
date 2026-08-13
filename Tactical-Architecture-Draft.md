@@ -279,6 +279,14 @@ Action
 
 Artifactは原文を保持し、Artifactを解釈した結果はObservationとして別に保存する。
 
+Artifactの内容はSonobatが管理する許可rootへ保存する。
+
+Sonobatは容量上限とSHA-256を実データで検証し、管理領域外のファイルとシンボリックリンクによる逸脱を拒否する。
+
+標準出力と標準エラーはBase64内容として登録できる。
+
+`secret` に分類したArtifactは明示的に許可された取得だけに返す。
+
 Observationには、内容、対象への参照、根拠となるArtifact ID、登録主体、確信度を持たせる。
 
 同じArtifactを異なるWorkerが再解釈した場合も、原文を失わずにObservationを比較できる。
@@ -371,43 +379,41 @@ Artifact TreeはCredentialを発見した根拠を保持する。
 
 ## 現行実装との差分
 
-現行のv0.5.2にはRun、Action Queue、`parent_action_id`、Execution、Artifact、AttackDataGraphがある。
+現行実装にはMission、Mission Tree、Action Queue、Execution、Artifact、Observation、Attack Data Graphがある。
 
-Missionを保存するテーブルと、ActionをMissionへ関連付ける列はない。
-
-Actionの目的と対象は自由形式の `params_json` に保存できるが、検証するActionスキーマはない。
+MissionとActionの対象参照は型付きスキーマで検証し、参照先、Engagement所属、NodeとHostのscopeを確認する。
 
 WorkerがAction単位のAction Contextを取得するMCP操作は実装済みである。
 
-`ingest_file` はArtifactを作成できるが、Engagement、Run、Action、Executionとの関連を保存しない。
+WorkerはArtifactをEngagement、Run、Mission、Action、Executionへ関連付けて保存できる。
 
-現行Parserと正規化処理はSonobat本体にあり、ツール固有の入力形式とGraph更新が結び付いている。
+ツール固有のParser、正規化処理、`ingest_file` はSonobat Coreから削除している。
 
-Observationを独立して保存し、ArtifactからGraph更新までの由来を追跡する構造もない。
+Observationの保存とNode、Edgeへの反映は一つのトランザクションで実行する。
 
 ## Sonobatで実装する範囲
 
 ### MissionとAction
 
-- Missionを保存するMigrationとRepositoryを追加する
-- Actionへ `mission_id` を追加する
-- Missionの作成、取得、更新、完了を扱うMCP操作を追加する
-- Actionの入力を検証するZodスキーマを定義する
+- Missionを保存するMigrationとRepositoryを追加する（実装済み）
+- Actionへ `mission_id` を追加する（実装済み）
+- Missionの作成、取得、更新、完了を扱うMCP操作を追加する（実装済み）
+- Actionの入力を検証するZodスキーマを定義する（実装済み）
 - Actionの型付き対象参照が存在し、MissionとEngagementの対象範囲に含まれることを検証する（実装済み）
-- Mission TreeとAction Contextを取得するMCP操作を追加する
-- 子Actionへ親のEngagement、Run、Missionを継承する
+- Mission TreeとAction Contextを取得するMCP操作を追加する（実装済み）
+- 子Actionへ親のEngagement、Run、Missionを継承する（実装済み）
 - 子Actionを自動実行せず、戦術管制が採用できる状態で保存する
 
 ### Artifact TreeとObservation
 
-- Executionの開始と終了を登録するMCP操作を追加する
-- 終了状態、終了コード、エラーをExecutionへ記録する
-- 標準出力、標準エラー、生成ファイルをArtifactとして登録する
-- ArtifactをEngagement、Run、Mission、Action、Executionへ関連付ける
-- Observationを検証して登録するスキーマとMCP操作を追加する
-- Observationから根拠となるArtifactと登録主体を追跡できるようにする
+- Executionの開始と終了を登録するMCP操作を追加する（実装済み）
+- 終了状態、終了コード、エラーをExecutionへ記録する（実装済み）
+- 標準出力、標準エラー、生成ファイルをArtifactとして登録する（実装済み）
+- ArtifactをEngagement、Run、Mission、Action、Executionへ関連付ける（実装済み）
+- Observationを検証して登録するスキーマとMCP操作を追加する（実装済み）
+- Observationから根拠となるArtifactと登録主体を追跡できるようにする（実装済み）
 - Node、Edge、Findingを根拠となるObservationへ関連付ける
-- Actionの終了とExecutionの終了を一つのトランザクションで保存する
+- Actionの終了とExecutionの終了を一つのトランザクションで保存する（実装済み）
 
 ### Attack Data Graph
 

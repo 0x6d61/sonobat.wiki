@@ -116,6 +116,14 @@ Graphへの反映に失敗した場合は、同じ操作で追加したObservati
 
 Workerは `worker` MCP toolでExecutionを開始し、標準出力、標準エラー、生成ファイルをArtifactとして登録する。
 
+Workerが内容をBase64で渡した場合、Sonobatは `SONOBAT_ARTIFACT_DIR` 配下へ権限 `0600` で保存する。
+
+既存ファイルを登録する場合は、シンボリックリンクを解決した実体が同じ管理領域内にある通常ファイルだけを受け付ける。
+
+Sonobatは実データからSHA-256を計算し、Workerが指定した値と一致しないArtifactを拒否する。
+
+Artifact一件の上限は `SONOBAT_ARTIFACT_MAX_BYTES` で設定し、既定値を10 MiBとする。
+
 Workerは `poll_action` へ対応可能なAction種類を渡し、その種類に一致するActionだけを取得する。
 
 長時間のActionでは、lease所有者が `worker` MCP toolで期限を更新する。
