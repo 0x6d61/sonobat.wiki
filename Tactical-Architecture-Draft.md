@@ -1,11 +1,34 @@
-# Sonobatを利用する戦術管制とWorker
+# MCP profileによる戦術管制とWorkerの分離案
 
 > 状態：検討用の草案。
 > このページは将来の構成案を示すものであり、現行版の実装状況は示さない。
 
-## 構成の目的
+## 分離の目的
 
-Sonobatを介して、全体を判断する役割と個々の作業を実行する役割を分離する。
+従来のSonobatでは、一つのAgentが全体状況の判断と個々のActionの実行を兼ねていた。
+
+そのAgentへすべてのMCPツールを公開すると、局所的な作業を依頼した場合でも全体の探索や次の戦術判断へ進める。
+
+この構成では、戦術管制とWorkerへ異なるMCPツールを公開する。
+
+どちらも同じSonobatと同じ世界状態を利用するが、担当する役割に不要な操作は公開しない。
+
+```text
+                         Sonobat
+                  同じ実装と同じ世界状態
+                    ┌────────┴────────┐
+                    │                 │
+             tactical profile   worker profile
+                    │                 │
+                 戦術管制           Worker
+              全体状況を判断      局所問題を処理
+                    │                 │
+                    └────────┬────────┘
+                             ▼
+                        世界状態を更新
+```
+
+## 用語
 
 戦術管制とWorkerが共有する情報を**世界状態**と呼ぶ。
 
@@ -13,84 +36,178 @@ Sonobatへ登録する作業単位を**Action**と呼ぶ。
 
 未処理のActionをWorkerへ渡す仕組みを**Action Queue**と呼ぶ。
 
-全体の判断は戦術管制が担い、個々の作業は複数のWorkerが並列に処理する。
+接続時に公開するMCPツールとResourceの組を**MCP profile**と呼ぶ。
 
-Workerの結果をSonobatへ保存すると、戦術管制は更新後の状態から次の作業を決められる。
-
-戦術管制とWorkerは、Sonobatの実装に含まれるプロセスではない。
-
-どちらもSonobatのMCPを利用する外部クライアントの役割であり、Codex、Claude Code、Hermes、専用プログラムのいずれでもよい。
-
-```text
-                       戦術管制
-                   全体状況だけを見る
-                           │
-                  「次に何をやるか？」
-                           ▼
-                      Action Queue
-                 ┌─────────┼─────────┐
-                 ▼         ▼         ▼
-             Worker A  Worker B  Worker C
-                 │         │         │
-               局所問題    局所問題    局所問題
-                 │         │         │
-                 └─────────┼─────────┘
-                           ▼
-                        Sonobat
-                           │
-                     世界状態を更新
-                           │
-                           ▼
-                       戦術管制
-```
-
-## 構成要素の責務
-
-この構成では、判断、実行、状態管理を別々の役割へ割り当てる。
+## SonobatとMCPクライアントの境界
 
 **戦術管制**は、Engagement全体の状態を読み、次のActionを決めるMCPクライアントの役割である。
 
-戦術管制は起点Actionの投入と不要なActionの中止を行うが、外部コマンドは実行しない。
-
 **Worker**は、自身が扱えるActionを取得し、その局所的な作業を実行するMCPクライアントの役割である。
 
-Workerはツールの実行結果をSonobatへ返すが、Engagement全体の戦術は決めない。
+Codex、Claude Code、Hermes、専用プログラムのいずれも、接続するprofileに応じて戦術管制またはWorkerになれる。
 
-**Sonobat**は、戦術管制とWorkerが共有する状態を保存し、Action Queueの状態遷移をMCPで提供するサーバーである。
+SonobatはMCPサーバーとして世界状態とAction Queueを管理する。
 
-Sonobatは外部コマンドを実行せず、戦術も決めない。
+Sonobatは戦術を決めず、外部コマンドを実行せず、Workerを起動しない。
 
-この分担により、Workerを増やしても全体判断と共有状態の置き場所は変わらない。
+戦術管制がWorkerを直接起動するか、常駐WorkerがAction Queueを確認するかは、MCPクライアント側の構成で決める。
 
-## 戦術管制が扱う範囲
+## profileの種類
 
-戦術管制は、AttackDataGraph、Finding、Run、Action Queue、実行結果からEngagement全体の状況を読む。
+初期実装では `tactical`、`worker`、`full` の三つを用意する。
 
-その状況から未調査箇所、危険度、進捗を評価し、次の起点Actionを投入する。
+### tactical profile
 
-Workerの結果によって世界状態が変わった場合は、更新後の状態から次のActionを選び直す。
+`tactical` profileは、世界状態の全体像を読み、Actionを計画するための操作を公開する。
 
-戦術管制が状態を確認する頻度と判断方法は、Sonobatの仕様では定めない。
+公開する操作は次のとおりである。
 
-## Workerが扱う範囲
+- AttackDataGraphの検索、走査、集計
+- Attack Pathの検索
+- 欠損に基づくAction候補の取得
+- EngagementとRunの作成、参照、更新
+- 起点Actionの投入
+- Actionの一覧、優先順位変更、中止
+- 実行履歴の参照
+- Findingと危険度の参照、更新
+- 知識ベースの検索
 
-Worker役のMCPクライアントは、Actionの取得から結果の記録までを担当する。
+`tactical` profileでは、Actionの取得、取得期限の更新、実行履歴の開始、Artifactの登録、ツール出力の取り込みを公開しない。
 
-- 自身が扱える種類のActionだけを取得する
-- 実行履歴、標準出力と標準エラーのArtifact、終了状態、エラーを記録する
-- ツール出力をSonobatへ取り込み、世界状態を更新する
-- 親Actionの範囲内で必要になった作業を子Actionとして登録する
-- 取得期限内に完了できない場合は、期限を更新するか、安全に再試行できる状態へ戻す
+### worker profile
 
-Workerをどのようなプロセスやエージェントとして実装するかは、Sonobatの仕様では定めない。
+`worker` profileは、割り当てられた局所問題を処理して結果を返すための操作を公開する。
 
-ただし、機能を減らしても実行時の安全確認は省けない。
+公開する操作は次のとおりである。
 
-WorkerはActionの実行直前に対象がEngagementの対象範囲内であることを確認し、許可された実行ファイルへ検証済みの引数配列を渡す。
+- 自身が扱えるActionの取得
+- 指定されたActionの取得
+- Actionに必要な局所情報の取得
+- 取得期限の更新
+- 実行履歴の開始と終了
+- 標準出力と標準エラーのArtifact登録
+- ツール出力の取り込み
+- Actionの完了と失敗
+- 親Actionの範囲内での子Action投入
+- 自身が担当するActionと子Actionの参照
 
-Workerはシェル文字列を直接実行せず、子Actionによって親Actionの対象範囲を広げない。
+`worker` profileでは、Engagement全体への無制限な検索、Action候補の生成、起点Actionの投入、他のActionの優先順位変更、Findingと危険度の全体操作を公開しない。
 
-## Sonobatが保持する世界状態
+### full profile
+
+`full` profileは現行のMCPツールをすべて公開する。
+
+既存利用者の後方互換性と保守作業のために残すが、戦術管制とWorkerを分離する運用では使用しない。
+
+`full` profileは役割分離を保証しないため、新しい接続設定では `tactical` または `worker` を明示する。
+
+## profileによる制限の実装
+
+SonobatはMCPサーバー作成時にprofileを受け取り、そのprofileに含まれるツールとResourceだけを登録する。
+
+```ts
+createMcpServer(db, {
+  profile: 'tactical',
+});
+```
+
+profileはツール内の説明文だけで表現しない。
+
+たとえば現行の `ops` は一つのツール内に複数の操作を持つため、profileごとに入力スキーマと処理の登録を分ける。
+
+Workerへ `ops` をそのまま公開すると、入力スキーマを通じて戦術管制用の操作も見えるためである。
+
+共通のRepositoryは再利用し、MCPへの登録部分だけをprofileごとに分ける。
+
+## 標準入出力でのprofile選択
+
+現行の標準入出力接続では、環境変数でprofileを選ぶ。
+
+```json
+{
+  "mcpServers": {
+    "sonobat-tactical": {
+      "command": "sonobat",
+      "env": {
+        "SONOBAT_MCP_PROFILE": "tactical"
+      }
+    },
+    "sonobat-worker": {
+      "command": "sonobat",
+      "env": {
+        "SONOBAT_MCP_PROFILE": "worker"
+      }
+    }
+  }
+}
+```
+
+環境変数を省略した場合は、後方互換性のため `full` を使用する。
+
+標準入出力接続では、各MCPクライアントが別々のSonobatプロセスを起動する。
+
+各プロセスは同じ `SONOBAT_DB_PATH` を指定することで、同じSQLiteデータベースを共有する。
+
+この構成で書き込み競合が問題になった場合は、単一のSonobatへ接続するHTTP構成を別段階で検討する。
+
+標準入出力でのprofile選択は、Agentが役割を外れて操作することを防ぎやすくする仕組みであり、認証境界ではない。
+
+同じ利用者が接続設定を変更できる環境では、別のprofileへ接続できるためである。
+
+将来HTTP接続を追加する場合は、認証した接続主体へprofileを割り当て、クライアントから送られたprofile名だけを信用しない。
+
+## Workerへ渡す局所情報
+
+Workerが全体検索を使わずにActionを処理できるように、SonobatはAction単位の情報を返す。
+
+この情報を**Action Context**と呼ぶ。
+
+Action Contextには次の情報を含める。
+
+- Actionの目的、種類、引数
+- 親Action
+- 対象となるHost、Service、Endpoint
+- 関連するObservationとArtifact
+- Engagementの対象範囲と実行規約
+- 既知の結果と重複を避けるための情報
+
+WorkerはAction Contextから局所問題を処理し、Engagement全体を検索して次の戦術を決めない。
+
+Action Contextの内容はActionの種類に応じて絞り込み、対象と無関係な認証情報やArtifactを返さない。
+
+## Actionの取得方法
+
+Workerの起動方法をSonobatが定めないため、Actionの取得方法は二つ用意する。
+
+戦術管制などの外部クライアントがWorkerへAction IDを渡す場合、Workerは指定されたActionを取得する。
+
+```text
+claim_action(actionId, workerId)
+```
+
+常駐Workerが次の局所問題を探す場合、Workerは処理可能なActionをAction Queueから取得する。
+
+```text
+poll_action(workerId, kinds)
+```
+
+`poll_action` はWorkerへ具体的なActionを提示し、局所問題へ誘導する入口として残す。
+
+どちらの操作も取得者と取得期限を記録し、同じActionを複数のWorkerへ同時に渡さない。
+
+## Workerの実行を始める主体
+
+SonobatはWorkerを起動しないため、Workerの実行開始には外部の主体が必要になる。
+
+戦術管制を担当するAgentが別のAgentを起動できる場合は、起動時にAction IDと `worker` profileの接続設定を渡す。
+
+常駐Workerを使う場合は、プロセス管理機構がWorkerを起動し、Worker自身が `poll_action` を呼ぶ。
+
+複数のAgent製品を使い分ける必要が生じた場合は、ActionとWorkerを対応付ける外部Dispatcherを置ける。
+
+これらはMCPクライアント側の構成であり、Sonobatの実装範囲には含めない。
+
+## 世界状態
 
 戦術管制とWorkerが判断に使う情報は、いずれもSonobatに保存する。
 
@@ -106,29 +223,9 @@ Workerはシェル文字列を直接実行せず、子Actionによって親Actio
 | 実行履歴 | 実行者、入出力、終了状態、エラー、所要時間 |
 | Finding | 発見事項と現在の状態 |
 
-危険度の集計と履歴は現行スキーマに存在するが、初期の制御循環では必須としない。
-
-## Sonobatが管理するAction Queue
-
 Action Queueは当面Sonobatの一部としてSQLiteに保存する。
 
-別のメッセージブローカーを追加すると、Actionの状態とSonobat内の実行履歴を二つのシステム間で同期する必要が生じる。
-
-現時点ではその同期を必要とする規模や配信要件がないため、外部メッセージブローカーは導入しない。
-
-SonobatはMCPツールとして次の操作を提供する。
-
-- Actionの投入
-- WorkerによるActionの取得
-- 取得期限の更新
-- Actionの完了、失敗、中止
-- 期限切れActionの再取得
-- 実行中Actionの重複排除
-- 実行履歴の開始と終了
-- Artifactの登録とAction実行への関連付け
-- ツール出力の取り込みと由来の保存
-
-複数のWorkerが同じActionを同時に取得しないように、Actionの取得はデータベーストランザクション内で行う。
+外部メッセージブローカーは、Actionの状態と実行履歴を二つのシステム間で同期する必要が生じるため、初期実装では導入しない。
 
 ## Actionの親子関係
 
@@ -179,124 +276,95 @@ Workerは処理を続ける間、必要に応じて取得期限を更新する�
 
 Workerは完了または失敗を記録するときに、対応する実行履歴も残す。
 
-初期実装では世代番号を追加しない。
-
-期限切れWorkerからの遅延更新が実際に競合を起こした場合に、世代番号などの競合防止方式を検討する。
-
 ## MCPを介した状態更新
 
 ```text
-1. 戦術管制がSonobatから全体状況を読む
+1. 戦術管制がtactical profileで全体状況を読む
 2. 戦術管制が起点Actionを投入する
-3. Workerが自身の扱えるActionを取得する
-4. Workerが対象範囲を確認してツールを実行する
-5. Workerが実行履歴とArtifactを記録する
-6. Workerがツール出力をSonobatへ取り込む
-7. Workerが必要に応じて子Actionを投入する
-8. WorkerがActionを完了または失敗にする
-9. 戦術管制が更新後の世界状態から次のActionを決める
+3. Workerがworker profileでActionを取得する
+4. WorkerがAction Contextを読む
+5. Workerが対象範囲を確認してツールを実行する
+6. Workerが実行履歴とArtifactを記録する
+7. Workerがツール出力をSonobatへ取り込む
+8. Workerが必要に応じて子Actionを投入する
+9. WorkerがActionを完了または失敗にする
+10. 戦術管制が更新後の世界状態から次のActionを決める
 ```
 
 ## 現行実装との差分
 
-現行のv0.5.2には、次の要素が実装されている。
+現行のv0.5.2は、すべてのMCPツールとResourceを一つの接続へ公開する。
 
-- `engagements`、`runs`、`action_queue`、`action_executions`
-- `parent_action_id`
-- 優先順位、重複排除、試行回数、取得者、取得期限
-- Actionと実行履歴のリポジトリ
-- `ops` MCPツール
-- Artifactの取り込み
-- AttackDataGraphとFindingのリポジトリ
-- トランザクション内で一件のActionを取得する処理
+Action Queueには優先順位、重複排除、試行回数、取得者、取得期限、`parent_action_id` がある。
 
-ただし、現行実装のAction取得処理はActionの種類を指定できず、`queued` 状態だけを取得対象とする。
+`poll_action` は一件のActionをトランザクション内で取得できるが、Actionの種類を指定できず、期限切れActionを回収しない。
 
-実行履歴のリポジトリは作成と完了を実装しているが、MCPの `ops` は実行履歴の取得と一覧だけを公開している。
+実行履歴のRepositoryは作成と完了を実装しているが、MCPの `ops` は実行履歴の取得と一覧だけを公開する。
 
 `ingest_file` はArtifactを作成できるが、Engagement、Run、Action実行との関連を保存しない。
 
-したがって、次の機能を追加する必要がある。
-
-- Actionの種類を指定した取得
-- 取得期限の更新
-- 期限切れActionを `queued` へ戻す処理
-- Actionの親子検索
-- 親子のEngagementとRunが一致することの検証
-- 実行履歴を開始して完了するMCP操作
-- 標準出力と標準エラーのArtifactを登録するMCP操作
-- Artifactと取り込み結果へEngagement、Run、Action実行の由来を保存する処理
-
 ## Sonobatで最初に実装する範囲
 
-この段階では、SonobatのAction QueueとMCPツールだけを変更する。
+### MCP profile
 
-### Actionの取得
+- `tactical`、`worker`、`full` のprofileを定義する
+- MCPサーバー作成時にprofileを受け取る
+- profileごとに登録するツール、操作、Resourceを分ける
+- `ops` の入力スキーマと処理をprofileごとに分ける
+- `SONOBAT_MCP_PROFILE` で標準入出力接続のprofileを選ぶ
+- profile未指定時は `full` として既存利用者との後方互換性を維持する
+- 不正なprofile名を起動時に拒否する
 
-- Workerが処理できるActionの種類を指定して取得できるようにする
-- 優先順位と投入時刻による現行の取得順序を維持する
-- 複数のWorkerが同じActionを取得しないことをトランザクションで保証する
+### Worker向け操作
 
-### 取得期限の管理
-
-- 取得中のWorkerだけが取得期限を更新できるようにする
-- 取得期限が切れたActionを再取得可能な状態へ戻す
-- 試行回数が上限に達したActionは失敗として扱う
+- `claim_action` を追加する
+- `poll_action` に処理可能なAction種類の指定を追加する
+- Action Contextを取得する操作を追加する
+- 取得中のWorkerだけが取得期限を更新できる操作を追加する
 - 取得者が一致しない完了要求と失敗要求を拒否する
+- 期限切れActionを再取得可能な状態へ戻す
+- 試行回数が上限に達したActionを失敗として扱う
 
-### 子Actionの管理
+### 子Action
 
-- `parent_action_id` で親Actionを指定して子Actionを投入できるようにする
-- 親Actionの存在を検証する
-- 親子の `engagement_id` が一致することを検証する
-- `run_id` を指定する場合は親子で一致することを検証する
 - 親から `engagement_id` と `run_id` を継承する子Action投入操作を追加する
+- 親Actionの存在を検証する
+- 親子のEngagementとRunが一致することを検証する
+- 親の対象範囲を超える子Actionを拒否する
 - 直接の子Action一覧とActionの系統を取得できるようにする
 
-### MCPツール
+### 実行履歴とArtifact
 
-- `poll_action` に処理可能なAction種類の指定を追加する
-- 取得期限を更新する操作を `ops` に追加する
-- 子Actionを投入する操作を `ops` に追加する
-- 子Action一覧またはActionの系統を取得する操作を `ops` に追加する
-- 実行履歴を開始する操作を `ops` に追加する
-- 実行履歴へ終了状態、終了コード、エラー、Artifactを記録する操作を `ops` に追加する
+- 実行履歴を開始するMCP操作を追加する
+- 終了状態、終了コード、エラー、Artifactを記録して実行履歴を終了するMCP操作を追加する
 - 標準出力と標準エラーをArtifactとして登録する方法を追加する
-- `ingest_file` に `engagementId`、`runId`、`actionExecutionId` を関連付ける入力を追加する
-- 既存のMCPツールと標準入出力接続の後方互換性を維持する
-
-### 由来の保存
-
-- 実行履歴をActionとRunへ関連付ける
-- 標準出力と標準エラーのArtifactを実行履歴へ関連付ける
+- `ingest_file` に `engagementId`、`runId`、`actionExecutionId` を追加する
 - 取り込んだArtifactをEngagement、Run、Action実行へ関連付ける
-- 取り込みで作成または更新したNodeとEdgeをArtifactへ関連付ける
 - Actionの完了または失敗と実行履歴の終了を一つのトランザクションで保存する
 
 ### テスト
 
+- profileごとに公開されるツール、操作、Resourceを検証する
+- Worker profileから戦術管制用の操作を呼べないことを検証する
+- profile未指定時の後方互換性を検証する
+- `claim_action` と `poll_action` の取得競合を検証する
 - Action種類による取得対象の絞り込みを検証する
-- 複数Workerによる取得競合を検証する
 - 取得期限の更新と期限切れ後の再取得を検証する
 - 取得者が異なる更新、完了、失敗の拒否を検証する
-- 親が存在しない子Actionの拒否を検証する
-- EngagementまたはRunが親と異なる子Actionの拒否を検証する
-- 重複排除と再試行回数の境界を検証する
-- MCPを介した実行履歴の開始と終了を検証する
+- 不正な親子関係と対象範囲外の子Actionを検証する
 - ArtifactからAction実行までの由来を検証する
 - 実行履歴の終了とActionの状態更新が同時に成功または失敗することを検証する
 
-Workerによるコマンド実行、戦術管制の判断、MCPクライアントの実装は、この範囲に含めない。
+Workerによるコマンド実行、戦術管制の判断、Workerの起動、MCPクライアントの実装は、この範囲に含めない。
 
 HTTP接続、PostgreSQL対応、外部メッセージブローカーも、この範囲に含めない。
 
 ## 未決事項
 
-次の六点は、Sonobatの実装へ着手する前に決める必要がある。
+次の五点は、Sonobatの実装へ着手する前に決める必要がある。
 
-1. `poll_action` が単一のAction種類と複数のAction種類のどちらを受け取るか。
-2. 期限切れActionを取得処理の中で回収するか、専用MCP操作で回収するか。
-3. 取得期限と更新間隔の既定値をいくつにするか。
-4. 子Action専用の投入操作を追加するか、既存の `enqueue_action` を拡張するか。
-5. 標準出力と標準エラーをファイルパスで登録するか、MCPの内容として登録するか。
-6. Actionの完了と実行履歴の終了を一つのMCP操作にするか、別々の操作にするか。
+1. `tactical` と `worker` の双方に公開する共通Resourceをどこまで認めるか。
+2. `poll_action` が単一のAction種類と複数のAction種類のどちらを受け取るか。
+3. 期限切れActionを取得処理の中で回収するか、専用MCP操作で回収するか。
+4. 標準出力と標準エラーをファイルパスで登録するか、MCPの内容として登録するか。
+5. Actionの完了と実行履歴の終了を一つのMCP操作にするか、別々の操作にするか。
