@@ -132,6 +132,12 @@ WorkerはMission全体を再計画せず、別のMissionへActionを投入しな
 
 Workerが作成した子Actionは自動実行せず、戦術管制が内容を確認して実行を決める。
 
+Workerはlease中のExecutionから子Actionを提案し、Sonobatは `proposed` 状態で保存する。
+
+子Actionの対象は親Actionから継承するか、親の対象配下に限定する。
+
+戦術管制が採用した子Actionだけを `queued` へ遷移させる。
+
 ## 一つのMCPでの役割分担
 
 初期実装では、戦術管制とWorkerが一つのSonobat MCPを共有する。

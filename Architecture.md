@@ -66,6 +66,12 @@ Actionの `parent_action_id` は作業が派生した経緯を表す。
 
 子Actionは親のEngagement、Run、Missionを継承する。
 
+Workerが提案した子Actionは `proposed` 状態で保存し、`poll_action` の取得対象に含めない。
+
+子Actionが対象を省略した場合は親Actionの対象を継承し、対象を指定した場合は親の対象またはその配下のNodeだけを許可する。
+
+戦術管制が `ops` MCP toolの `adopt_action` 操作で採用すると、子Actionを `queued` へ遷移させる。
+
 Missionの達成は戦術管制が判断し、Sonobatは達成条件を機械的に判定しない。
 
 MissionとActionの対象は `node`、`finding`、`action` の型付き参照として検証する。

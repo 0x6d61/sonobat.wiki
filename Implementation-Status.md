@@ -19,6 +19,7 @@ Issue 34でMissionとArtifact Treeを中心とする構成へ変更し、Issue 3
 - Propose：特定ツール名を含まないAction種類へ変更
 - Worker lifecycle：Executionの開始、Artifact登録、ExecutionとActionの原子的な終了
 - Worker lease：対応可能なAction種類による取得、期限更新、期限切れActionの再取得
+- 子Action提案：親の対象範囲を継承した `proposed` Actionの登録と戦術管制による採用
 - MCP：stdio transport、10 tools、4 resources
 
 MCP toolsは `query`、`mutate`、`propose`、`search_kb`、`index_kb`、`ops`、
@@ -28,7 +29,9 @@ MCP toolsは `query`、`mutate`、`propose`、`search_kb`、`index_kb`、`ops`�
 
 `observe` はArtifactの解釈結果を受け取り、Observation、Attack Data Graph、Finding、Finding Eventの変更を原子的に保存する。
 
-`worker` はleaseを検証し、Executionの開始、Artifact内容の保存、ExecutionとActionの終了を扱う。
+`worker` はleaseを検証し、Executionの開始、Artifact内容の保存、子Actionの提案、ExecutionとActionの終了を扱う。
+
+`ops` の `adopt_action` は、戦術管制が採用した `proposed` Actionだけを実行待ちへ移す。
 
 `secret` に分類されたArtifactは、明示的に許可したRepository取得とAction Contextだけに含める。
 
