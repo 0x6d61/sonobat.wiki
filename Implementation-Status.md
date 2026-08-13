@@ -1,10 +1,10 @@
 # 実装状況と目標アーキテクチャ
 
-## Issue 34の実装
+## Issue 34とIssue 36の実装
 
-Issue 34のfeature branchでは、MissionとArtifact Treeを中心とする構成へ変更している。
+Issue 34でMissionとArtifact Treeを中心とする構成へ変更し、Issue 36でWorker向けの実行ライフサイクルを追加している。
 
-- DB：SQLite（better-sqlite3）、Migration v0からv6
+- DB：SQLite（better-sqlite3）、Migration v0からv7
 - Mission：目的、対象、達成条件、停止条件、状態を保存
 - Action：`mission_id` と `parent_action_id` によるMission Tree
 - Artifact Tree：Action、Execution、Artifact、Observationの由来を保存
@@ -14,14 +14,17 @@ Issue 34のfeature branchでは、MissionとArtifact Treeを中心とする構�
 - Action Context：Actionごとに対象Node、Edgeの種類、深さを指定して取得
 - Parser：nmap、ffuf、nucleiの専用Parserとツール固有取り込みを削除
 - Propose：特定ツール名を含まないAction種類へ変更
-- MCP：stdio transport、9 tools、4 resources
+- Worker lifecycle：Executionの開始、Artifact登録、ExecutionとActionの原子的な終了
+- MCP：stdio transport、10 tools、4 resources
 
 MCP toolsは `query`、`mutate`、`propose`、`search_kb`、`index_kb`、`ops`、
-`findings`、`missions`、`observe` である。
+`findings`、`missions`、`observe`、`worker` である。
 
 `missions` はMissionの操作、Mission Tree、Action Contextを扱う。
 
 `observe` はArtifactの解釈結果を受け取り、ObservationとAttack Data Graphの変更を原子的に保存する。
+
+`worker` はleaseを検証し、Executionの開始、Artifact登録、ExecutionとActionの終了を扱う。
 
 Missionの達成はSonobatが判定せず、戦術管制が確定する。
 

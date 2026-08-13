@@ -1,6 +1,6 @@
 # Sonobatアーキテクチャ
 
-このページはIssue 34のfeature branchにおける実装を基準とする。
+このページはIssue 36のfeature branchにおける実装を基準とする。
 
 検討中の設計は[[Tactical Architecture Draft]]を参照する。
 
@@ -36,7 +36,7 @@ WorkerはSonobatの外部でArtifactを解釈し、Observationとして登録す
        └─────────────┼─────────────┘
                      │
                      ▼
-            SQLite（Migration v6）
+            SQLite（Migration v7）
                      ▲
                      │
                   Worker
@@ -102,6 +102,14 @@ ObservationはWorkerがArtifactから読み取った事実である。
 
 Graphへの反映に失敗した場合は、同じ操作で追加したObservationとNodeも残らない。
 
+Workerは `worker` MCP toolでExecutionを開始し、標準出力、標準エラー、生成ファイルをArtifactとして登録する。
+
+ArtifactにはEngagement、Run、Mission、Action、Executionの参照を保存する。
+
+Executionを終了するときはlease所有者と期限を検証し、ExecutionとActionを一つのトランザクションで更新する。
+
+失敗したActionは既存の再試行規則に従ってQueueへ戻す。
+
 ## Action Context
 
 Action ContextはWorkerが一つのActionを処理するために取得する局所情報である。
@@ -140,6 +148,8 @@ SQLiteと `better-sqlite3` を使用し、`PRAGMA foreign_keys = ON` と `PRAGMA
 
 Migration v6はMission、ActionのMission所属、Observationの由来、Node型とEdge型の登録表を追加する。
 
+Migration v7はArtifactへMission、Action、Media Type、機密区分を追加する。
+
 ## MCP interface
 
 現在はstdio transportのみを提供する。
@@ -157,6 +167,7 @@ Migration v6はMission、ActionのMission所属、Observationの由来、Node型
 | `findings` | Finding、Finding Event、Risk Snapshot |
 | `missions` | Mission、Mission Tree、Action Context |
 | `observe` | ObservationとGraph変更の原子的登録 |
+| `worker` | Executionの開始、Artifact登録、ExecutionとActionの終了 |
 
 ### Resources
 
@@ -174,7 +185,7 @@ src/
 ├── index.ts
 ├── db/
 │   ├── migrate.ts
-│   ├── migrations/       # v0からv6
+│   ├── migrations/       # v0からv7
 │   └── repository/       # Mission、Action、Observation、Graph、Operation
 ├── engine/               # propose、KB index、Git、data-dir
 ├── mcp/
