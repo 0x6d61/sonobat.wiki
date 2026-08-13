@@ -15,6 +15,7 @@ Issue 34でMissionとArtifact Treeを中心とする構成へ変更し、Issue 3
 - Parser：nmap、ffuf、nucleiの専用Parserとツール固有取り込みを削除
 - Propose：特定ツール名を含まないAction種類へ変更
 - Worker lifecycle：Executionの開始、Artifact登録、ExecutionとActionの原子的な終了
+- Worker lease：対応可能なAction種類による取得、期限更新、期限切れActionの再取得
 - MCP：stdio transport、10 tools、4 resources
 
 MCP toolsは `query`、`mutate`、`propose`、`search_kb`、`index_kb`、`ops`、

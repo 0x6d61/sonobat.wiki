@@ -104,6 +104,12 @@ Graphへの反映に失敗した場合は、同じ操作で追加したObservati
 
 Workerは `worker` MCP toolでExecutionを開始し、標準出力、標準エラー、生成ファイルをArtifactとして登録する。
 
+Workerは `poll_action` へ対応可能なAction種類を渡し、その種類に一致するActionだけを取得する。
+
+長時間のActionでは、lease所有者が `worker` MCP toolで期限を更新する。
+
+期限切れのActionはQueueへ戻し、別のWorkerが再取得できる。
+
 ArtifactにはEngagement、Run、Mission、Action、Executionの参照を保存する。
 
 Executionを終了するときはlease所有者と期限を検証し、ExecutionとActionを一つのトランザクションで更新する。
