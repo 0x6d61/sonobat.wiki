@@ -1,14 +1,14 @@
 # Sonobatアーキテクチャ
 
-このページはIssue 36のfeature branchにおける実装を基準とする。
+このページは現在の実装を記述する。
 
-検討中の設計は[[Tactical Architecture Draft]]を参照する。
+戦術管制とWorkerを分離した理由は[[Tactical Architecture Draft]]を参照する。
 
 ## 文書の同期ルール
 
 実装と記述が競合する場合は、`src/`、Migration、testを正とする。
 
-MCP tool、resource、schema、repository、transport、entrypoint、環境変数を変更するときは、このページと[[Implementation Status]]を同じ変更単位で更新する。
+MCP tool、resource、schema、repository、transport、entrypoint、環境変数を変更するときは、このページを同じ変更単位で更新する。
 
 ## 責務
 
@@ -20,7 +20,7 @@ Sonobatは戦術を判断せず、SubAgentを起動せず、外部コマンド�
 
 WorkerはSonobatの外部でArtifactを解釈し、Observationとして登録する。
 
-## 実装構成
+## 構成
 
 ```text
                   戦術管制
@@ -44,8 +44,6 @@ WorkerはSonobatの外部でArtifactを解釈し、Observationとして登録す
 ```
 
 `src/index.ts`がstdio transportのentrypointである。
-
-HTTP entrypointとPostgreSQL adapterは存在しない。
 
 ## Mission Tree
 
@@ -162,7 +160,7 @@ Credential Nodeと `secret` に分類されたArtifactは、明示的に要求�
 
 Sonobat Coreはnmap、ffuf、nucleiの出力形式を解釈しない。
 
-専用Parser、normalizer、`ingest_file` はIssue 34で削除した。
+専用Parser、normalizer、`ingest_file` はSonobat Coreに含めない。
 
 Workerが任意のArtifactを解釈し、共通のObservation形式でSonobatへ登録する。
 
@@ -203,11 +201,11 @@ Migration v8はNetwork Endpoint、HTTP Origin、Web Endpointと関連Edgeを追�
 | `propose` | Graphの欠損に基づくAction候補 |
 | `search_kb` | HackTricksの全文検索 |
 | `index_kb` | HackTricksの取得と増分index |
-| `ops` | Engagement、Run、Action Queue、Execution |
+| `ops` | Engagement、Run、Action Queue、子Actionの採用、Execution |
 | `findings` | Finding、Finding Event、Risk Snapshot |
 | `missions` | Mission、Mission Tree、Action Context |
 | `observe` | ObservationとGraph変更の原子的登録 |
-| `worker` | Executionの開始、Artifact登録、ExecutionとActionの終了 |
+| `worker` | Executionの開始、Artifact登録、子Actionの提案、ExecutionとActionの終了 |
 
 ### Resources
 
@@ -234,12 +232,3 @@ src/
 │   └── tools/
 └── types/
 ```
-
-## 未実装の構成
-
-- MCP Streamable HTTP transport
-- SQLiteとPostgreSQLを選択するadapter
-- MCP profileによる戦術管制とWorkerの技術的な権限分離
-- scheduler、finding materializer、risk aggregator
-
-Workerを実装する場合もMCP Serverに任意コマンド実行を混在させない。
