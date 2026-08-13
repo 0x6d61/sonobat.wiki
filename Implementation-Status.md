@@ -10,7 +10,7 @@ Issue 34でMissionとArtifact Treeを中心とする構成へ変更し、Issue 3
 - Action：`mission_id` と `parent_action_id` によるMission Tree
 - Artifact Tree：Action、Execution、Artifact、Observationの由来を保存
 - Artifact保存：許可root、容量上限、SHA-256検証、Base64内容の管理領域への保存
-- Observation：保存とNode、Edge、Findingへの関連付けを一つのトランザクションで実行
+- Observation：保存、NodeとEdgeの反映、Findingの作成または更新を一つのトランザクションで実行
 - Attack Data Graph：Credentialを含む型付きNodeとEdge
 - HTTP Graph：Network Endpoint、HTTP Origin、Web Endpoint
 - 型定義：Node型とEdge型をv6 Migrationの登録表へ保存
@@ -26,7 +26,7 @@ MCP toolsは `query`、`mutate`、`propose`、`search_kb`、`index_kb`、`ops`�
 
 `missions` はMissionの操作、Mission Tree、Action Contextを扱う。
 
-`observe` はArtifactの解釈結果を受け取り、ObservationとAttack Data Graphの変更を原子的に保存する。
+`observe` はArtifactの解釈結果を受け取り、Observation、Attack Data Graph、Finding、Finding Eventの変更を原子的に保存する。
 
 `worker` はleaseを検証し、Executionの開始、Artifact内容の保存、ExecutionとActionの終了を扱う。
 

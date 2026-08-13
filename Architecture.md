@@ -110,9 +110,11 @@ Action
 
 ObservationはWorkerがArtifactから読み取った事実である。
 
-`observe` MCP toolはObservationの保存とNode、Edge、Findingへの関連付けを一つのトランザクションで実行する。
+`observe` MCP toolはObservationの保存、NodeとEdgeの反映、Findingの作成または更新、各要素の関連付けを一つのトランザクションで実行する。
 
-Graphへの反映に失敗した場合は、同じ操作で追加したObservationとNodeも残らない。
+いずれかの反映に失敗した場合は、同じ操作で追加または更新したObservation、Node、Edge、Finding、Finding Eventを残さない。
+
+Finding Eventには根拠となるArtifact IDを保存する。
 
 Workerは `worker` MCP toolでExecutionを開始し、標準出力、標準エラー、生成ファイルをArtifactとして登録する。
 

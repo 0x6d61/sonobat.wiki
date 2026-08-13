@@ -291,9 +291,11 @@ Observationには、内容、対象への参照、根拠となるArtifact ID、�
 
 同じArtifactを異なるWorkerが再解釈した場合も、原文を失わずにObservationを比較できる。
 
-Attack Data GraphのNodeとEdge、およびFindingから根拠となるObservationを追跡できるようにする。
+Attack Data GraphのNodeとEdge、およびFindingから根拠となるObservationを追跡できる。
 
-Observationの保存と、対応するNode、Edge、Findingへの反映は一つのトランザクションで行う。
+Observationの保存、対応するNodeとEdgeの反映、Findingの作成または更新は一つのトランザクションで行う。
+
+Finding Eventには根拠となるArtifact IDを保存する。
 
 ## WorkerによるArtifactの解釈
 
@@ -412,7 +414,7 @@ Observationの保存とNode、Edgeへの反映は一つのトランザクショ�
 - ArtifactをEngagement、Run、Mission、Action、Executionへ関連付ける（実装済み）
 - Observationを検証して登録するスキーマとMCP操作を追加する（実装済み）
 - Observationから根拠となるArtifactと登録主体を追跡できるようにする（実装済み）
-- Node、Edge、Findingを根拠となるObservationへ関連付ける
+- Node、Edge、Findingを根拠となるObservationへ関連付ける（実装済み）
 - Actionの終了とExecutionの終了を一つのトランザクションで保存する（実装済み）
 
 ### Attack Data Graph
