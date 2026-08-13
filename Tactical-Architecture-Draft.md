@@ -1,336 +1,334 @@
-# Tactical Architecture Draft
+# 戦術管制アーキテクチャ案
 
-> Status: Draft for discussion. This page does not describe an implemented release.
+> 状態: 検討用の草案。このページに記載した機能は、まだ実装されていない。
 
-## 1. Goal
+## 1. 目的
 
-Sonobatを共有World Stateとして、Tactical Controllerが全体戦術を決定し、複数Workerが局所的な
-問題を並列処理する。実行結果はSonobatへ戻され、更新されたWorld Stateを次の戦術判断に使う。
+Sonobatを共有世界状態として、戦術管制が全体戦術を決定し、複数のWorkerが局所的な問題を
+並列処理する。実行結果はSonobatへ戻し、更新された世界状態を次の戦術判断に使う。
 
 ```text
-                    Tactical Controller
-                  global state / risk / progress
-                            │
-                    decide next actions
-                            ▼
-               Sonobat-owned Action Queue
-                 ┌──────────┼──────────┐
-              lease       lease       lease
-                 ▼          ▼           ▼
-             Worker A   Worker B    Worker C
-              local       local       local
-             problem     problem     problem
-                 │          │           │
-                 └──────────┼───────────┘
-                            ▼
-                         Sonobat
-          execution / artifact / graph / finding / risk
-                            │
-                     World State update
-                            │
-                            ▼
-                    Tactical Controller
+                       戦術管制
+                全体状況・危険度・進捗を確認
+                           │
+                    次の作業を決定
+                           ▼
+              Sonobatが管理するAction Queue
+                 ┌─────────┼─────────┐
+               取得        取得        取得
+                 ▼          ▼          ▼
+             Worker A   Worker B   Worker C
+              局所問題     局所問題     局所問題
+                 │          │          │
+                 └─────────┼──────────┘
+                           ▼
+                        Sonobat
+          実行・証跡・グラフ・Finding・危険度を記録
+                           │
+                     世界状態を更新
+                           │
+                           ▼
+                       戦術管制
 ```
 
-## 2. Design principles
+## 2. 設計原則
 
-1. **One shared World State** — ControllerとWorkerは同じSonobatを介して状態を共有する。
-2. **Global and local separation** — 全体戦術はController、局所的な作業分解と実行はWorkerが担う。
-3. **Queue ownership** — Action QueueはSonobatが所有し、leaseと状態遷移の整合性を保証する。
-4. **No arbitrary execution in Sonobat** — Sonobatのserver processは任意コマンドを実行しない。
-5. **Evidence first** — 実行結果はexecutionとartifactを経由してgraph/findingへ反映する。
-6. **Auditable autonomy** — 誰が何を判断・実行・派生させたかを追跡可能にする。
-7. **Policy at execution time** — queue投入時だけでなくWorkerの実行直前にもscope/policyを検証する。
+1. **共有世界状態を一つにする** — 戦術管制とWorkerは同じSonobatを介して状態を共有する。
+2. **全体判断と局所判断を分ける** — 全体戦術は戦術管制、局所的な作業分解と実行はWorkerが担う。
+3. **QueueをSonobatが管理する** — Action Queueの取得権と状態遷移の整合性をSonobatが保証する。
+4. **Sonobatではコマンドを実行しない** — Sonobatのサーバープロセスは任意コマンドを実行しない。
+5. **証跡を起点に状態を更新する** — 実行結果は実行記録とArtifactを経由してグラフやFindingへ反映する。
+6. **自律動作を監査可能にする** — 誰が何を判断、実行、派生させたかを追跡可能にする。
+7. **実行直前にも規約を検証する** — Queue投入時だけでなく、Workerの実行直前にも対象範囲と規約を検証する。
 
-## 3. Components
+## 3. 構成要素
 
-### 3.1 Tactical Controller
+### 3.1 戦術管制
 
-Tactical Controllerはengagement全体を俯瞰し、次の戦術を決定する。
+戦術管制はEngagement全体を俯瞰し、次の戦術を決定する。
 
-Responsibilities:
+担当すること:
 
-- graph、finding、risk snapshot、run、queue、executionの全体状況を読む
-- engagementの目的、優先順位、残りbudget、停止条件を評価する
-- root actionをAction Queueへ投入する
-- actionのpriority変更、cancel、pause/resumeを指示する
-- stalled/failed actionやWorker不足を検知し、再計画する
-- scope拡張や高risk actionなど、Worker権限外の判断を行う
+- グラフ、Finding、危険度、Run、Queue、実行履歴の全体状況を読む
+- Engagementの目的、優先順位、残り予算、停止条件を評価する
+- 起点ActionをAction Queueへ投入する
+- Actionの優先順位変更、中止、一時停止、再開を指示する
+- 停滞や失敗、Worker不足を検知して再計画する
+- 対象範囲の拡張や高危険度Actionなど、Workerの権限を超える判断を行う
 
-Non-responsibilities:
+担当しないこと:
 
-- nmap、ffuf、nuclei等のcommandを直接実行しない
-- 個々のtool outputを直接parseしない
-- queue itemをleaseしてWorkerの代わりに処理しない
+- nmap、ffuf、nucleiなどのコマンドを直接実行しない
+- 個々のツール出力を直接解析しない
+- Actionを取得してWorkerの代わりに処理しない
 
-Controllerは常駐processを想定するが、初期実装では一定間隔でSonobatをpollする構成でもよい。
+将来は常駐プロセスを想定する。初期実装では、一定間隔でSonobatを確認する方式でもよい。
 
 ### 3.2 Worker
 
-Workerはqueueからactionをleaseし、限定された局所問題を処理する。
+WorkerはAction QueueからActionを取得し、限定された局所問題を処理する。
 
-Responsibilities:
+担当すること:
 
-- 自身が扱えるaction kindだけをleaseする
-- engagement scope/policy、action budget、tool allowlistを実行直前に検証する
-- shell stringではなく、許可されたexecutableと引数配列を実行する
-- action execution、stdout/stderr artifact、exit status、errorを記録する
-- tool outputをSonobatへingestし、World Stateを更新する
-- 親actionの範囲内で必要になったfollow-upを子actionとして登録する
-- lease期限内に完了できない場合はheartbeat/renew、または安全に失敗・再試行可能な状態へ戻す
+- 自身が扱える種類のActionだけを取得する
+- 対象範囲、規約、Action予算、ツール許可一覧を実行直前に検証する
+- シェル文字列ではなく、許可された実行ファイルと引数配列を実行する
+- 実行履歴、標準出力・標準エラーのArtifact、終了状態、エラーを記録する
+- ツール出力をSonobatへ取り込み、世界状態を更新する
+- 親Actionの範囲内で必要になった追加作業を子Actionとして登録する
+- 取得期限内に完了できない場合は期限を更新するか、安全に再試行可能な状態へ戻す
 
-Non-responsibilities:
+担当しないこと:
 
-- engagement全体の優先順位を変更しない
-- scopeやpolicyを拡張しない
-- 親actionより強い権限を子actionへ付与しない
+- Engagement全体の優先順位を変更しない
+- 対象範囲や規約を拡張しない
+- 親Actionより強い権限を子Actionへ付与しない
 - Sonobatを迂回して共有状態を確定しない
 
-Workerはaction kindやtoolごとにspecializeできる。複数Workerが同じkindを処理しても、leaseにより
-同じactionの同時実行を防ぐ。
+WorkerはActionやツールの種類ごとに専門化できる。複数のWorkerが同じ種類を処理する場合も、
+取得権によって同じActionの同時実行を防ぐ。
 
 ### 3.3 Sonobat
 
-SonobatはWorld State、Action Queue、監査記録を一貫して管理するcontrol/data planeである。
+Sonobatは世界状態、Action Queue、監査記録を一貫して管理する基盤である。
 
-Responsibilities:
+担当すること:
 
-- AttackDataGraph (`nodes` / `edges`) の永続化とquery
-- engagement、run、action、execution、artifact、finding、riskの永続化
-- action enqueue、dedupe、lease、renew、complete、fail、cancelのatomicな状態遷移
-- Controller/Worker向けの認証・認可されたAPI
-- artifact ingest、normalize、graph query、KB search
-- action treeとlineageの照会
-- immutableまたは追記型の監査event
+- AttackDataGraph（`nodes` / `edges`）の永続化と検索
+- Engagement、Run、Action、実行履歴、Artifact、Finding、危険度の永続化
+- Actionの投入、重複排除、取得、期限更新、完了、失敗、中止の原子的な状態遷移
+- 戦術管制とWorkerに対する認証・認可済みの接続口
+- Artifactの取り込み、正規化、グラフ検索、知識ベース検索
+- Actionの親子関係と由来の照会
+- 追記型の監査記録
 
-Non-responsibilities:
+担当しないこと:
 
-- 外部scan commandの実行
-- Tactical Controllerの戦術判断
-- Worker固有のtool orchestration
+- 外部スキャンコマンドの実行
+- 戦術管制としての判断
+- Worker固有のツール制御
 
-初期段階ではAction QueueをSQLiteに保持する。複数host/processから接続する段階では、HTTP transportと
-PostgreSQL adapterを追加する。外部message brokerへの分離は必要性が確認されるまで行わない。
+初期段階ではAction QueueをSQLiteに保持する。複数のホストやプロセスから接続する段階で、
+HTTP接続とPostgreSQL対応を追加する。外部メッセージブローカーへの分離は、必要性が確認されるまで行わない。
 
-## 4. World State
+## 4. 世界状態
 
-World Stateは単一tableではなく、Sonobatが保持する次の状態の総称とする。
+世界状態は単一テーブルではなく、Sonobatが保持する次の状態の総称とする。
 
-| State | Purpose |
+| 状態 | 用途 |
 |---|---|
-| AttackDataGraph | 観測済みasset、service、endpoint、input、credential、vulnerability等 |
-| Artifacts | tool outputとgraph更新のevidence |
-| Engagement/Run | scope、policy、目的、実行cycle |
-| Action Queue | 未処理・処理中・完了した作業と親子関係 |
-| Executions | 各attemptの実行者、入出力、結果、所要時間 |
-| Findings/Events | findingの現在状態と変更履歴 |
-| Risk Snapshots | 時点ごとの集約risk |
+| AttackDataGraph | 観測済みの対象、サービス、接続先、入力、認証情報、脆弱性など |
+| Artifact | ツール出力とグラフ更新の証跡 |
+| Engagement / Run | 対象範囲、規約、目的、実行単位 |
+| Action Queue | 未処理、処理中、完了した作業と親子関係 |
+| 実行履歴 | 各試行の実行者、入出力、結果、所要時間 |
+| Finding / 変更履歴 | Findingの現在状態と変更履歴 |
+| 危険度履歴 | 時点ごとの集約された危険度 |
 
-World Stateの更新は可能な限りtransactionalに行い、少なくともexecution、artifact、ingest結果の
-lineageを切らさない。
+世界状態の更新は可能な限りトランザクション内で行い、少なくとも実行履歴、Artifact、取り込み結果の
+由来を切らさない。
 
-## 5. Action model
+## 5. Actionの構造
 
-### 5.1 Root and child actions
+### 5.1 起点Actionと子Action
 
-- Controllerが作る戦術上の開始点をroot actionとする (`parent_action_id = NULL`)。
-- Workerが局所問題を分解して作るfollow-upをchild actionとする。
-- childは同じ `engagement_id` と原則同じ `run_id` を継承する。
-- action treeは「なぜこの作業が発生したか」を示す監査lineageでもある。
+- 戦術管制が作る戦術上の開始点を起点Actionとする（`parent_action_id = NULL`）。
+- Workerが局所問題を分解して作る追加作業を子Actionとする。
+- 子Actionは同じ `engagement_id` と、原則として同じ `run_id` を継承する。
+- Actionの親子関係は「なぜこの作業が発生したか」を示す監査上の由来でもある。
 
-Example:
-
-```text
-root: enumerate_web_attack_surface(host-1)
- ├─ child: ffuf_discovery(service-1)
- │   ├─ child: parameter_discovery(endpoint-/admin)
- │   └─ child: nuclei_scan(endpoint-/admin)
- └─ child: vhost_discovery(service-1)
-```
-
-### 5.2 Child-action constraints
-
-Workerがchildを作成できるのは、次の条件をすべて満たす場合に限る。
-
-- parent actionを現在leaseしているWorker本人である
-- targetがengagement scope内である
-- childのrequired capabilityがparentのdelegated capability以下である
-- depth、child count、time、attempt、request rate等のbudget内である
-- active dedupe keyが重複しない
-- parent、child、targetの関係を監査eventへ記録する
-
-次の場合はchildを直接queueへ入れず、Controllerへescalationを返す。
-
-- 新しいtargetやscope拡張が必要
-- destructive/high-risk capabilityが必要
-- credential使用やprivilege escalationの承認が必要
-- budgetを超過する
-- policy判断が曖昧または競合する
-
-### 5.3 Proposed lifecycle
+例:
 
 ```text
-queued ──lease──> running ──complete──> succeeded
-  │                  │
-  │                  ├─retryable failure──> queued (available_at in future)
-  │                  ├─terminal failure───> failed
-  │                  └─cancel─────────────> canceled
-  └─cancel────────────────────────────────> canceled
+起点: Web攻撃面を列挙する（host-1）
+ ├─ 子: ffufによる探索（service-1）
+ │   ├─ 子: 入力項目を探索する（/admin）
+ │   └─ 子: nucleiで検査する（/admin）
+ └─ 子: 仮想ホストを探索する（service-1）
 ```
 
-Leaseが期限切れになった `running` actionは、attempt/budgetが残っていれば再取得可能にする。
-古いlease ownerからのcomplete/failはfencing tokenまたはlease versionで拒否する。
+### 5.2 子Actionを作成できる条件
 
-### 5.4 Parent completion semantics (draft)
+Workerが子Actionを作成できるのは、次の条件をすべて満たす場合に限る。
+
+- 親Actionを現在取得しているWorker本人である
+- 対象がEngagementの対象範囲内である
+- 子Actionが必要とする権限が、親Actionから委譲された権限以下である
+- 深さ、子Action数、時間、試行回数、通信回数などの予算内である
+- 実行中Actionの重複排除キーが重複しない
+- 親、子、対象の関係を監査記録へ残す
+
+次の場合は子Actionを直接投入せず、戦術管制へ判断を戻す。
+
+- 新しい対象や対象範囲の拡張が必要
+- 破壊的または高危険度の権限が必要
+- 認証情報の使用や権限昇格の承認が必要
+- 予算を超過する
+- 規約上の判断が曖昧または競合する
+
+### 5.3 状態遷移案
+
+```text
+queued ──取得──> running ──完了──> succeeded
+  │                 │
+  │                 ├─再試行可能な失敗──> queued
+  │                 ├─回復不能な失敗────> failed
+  │                 └─中止─────────────> canceled
+  └─中止───────────────────────────────> canceled
+```
+
+取得期限が切れた `running` Actionは、試行回数と予算が残っていれば再取得可能にする。
+期限切れのWorkerから届いた完了・失敗要求は、世代番号を照合して拒否する。
+
+### 5.4 親Actionの完了条件案
 
 推奨案:
 
-- Worker自身の処理が終わりchildを作成した場合、parentを `waiting_children` にする。
-- 全childがterminal stateになったら、結果を集約してparentを `succeeded` または `failed` にする。
-- 任意childの失敗で親を失敗させるかは、parentのcompletion policyで指定する。
-- parentのcancelは未開始childへ伝播する。実行中childは安全な中断要求を受ける。
+- Worker自身の処理が終わり子Actionを作成した場合、親を `waiting_children` にする。
+- すべての子Actionが終了状態になったら、結果を集約して親を `succeeded` または `failed` にする。
+- 一部の子Action失敗で親も失敗させるかは、親Actionの完了規約で指定する。
+- 親の中止は未開始の子へ伝播する。実行中の子には安全な中断を要求する。
 
-`waiting_children` とcompletion policyは現行schemaにないため、採用時は新migrationが必要になる。
+`waiting_children` と完了規約は現行スキーマにないため、採用時は新しいマイグレーションが必要になる。
 
-## 6. Control loop
+## 6. 制御の流れ
 
 ```text
-1. Controller reads a consistent global view
-2. Controller plans and enqueues root actions
-3. Worker leases one compatible action
-4. Worker validates scope/policy/capability/budget
-5. Worker starts an execution attempt
-6. Worker executes an allowlisted tool
-7. Worker stores artifacts and requests ingest
-8. Sonobat updates graph/finding lineage
-9. Worker creates bounded child actions when needed
-10. Worker completes/fails the action
-11. Controller observes the new World State and replans
+1. 戦術管制が一貫した全体状態を読む
+2. 戦術管制が計画し、起点Actionを投入する
+3. Workerが処理可能なActionを一つ取得する
+4. Workerが対象範囲、規約、権限、予算を検証する
+5. Workerが実行試行を開始する
+6. Workerが許可されたツールを実行する
+7. WorkerがArtifactを保存し、取り込みを要求する
+8. SonobatがグラフとFindingを由来付きで更新する
+9. Workerが必要に応じて制限内の子Actionを作る
+10. WorkerがActionを完了または失敗にする
+11. 戦術管制が更新後の世界状態を読み、再計画する
 ```
 
-Controllerの判断cycleとWorkerの実行cycleは非同期である。Controllerは各actionの終了を同期的に待たず、
-World Stateのversion/eventを基準に再評価できるようにする。
+戦術管制の判断周期とWorkerの実行周期は非同期とする。戦術管制は個々のAction終了を同期的に待たず、
+世界状態の版または変更記録を基準に再評価できるようにする。
 
-## 7. API boundary (draft)
+## 7. 接続口の境界案
 
-既存stdio MCPは後方互換のため維持する。分散構成ではMCP Streamable HTTPまたは内部HTTP APIを追加する。
+既存の標準入出力MCPは後方互換のため維持する。分散構成ではMCP Streamable HTTP、または内部HTTP
+接続口を追加する。
 
-Controller-oriented operations:
+戦術管制向けの操作:
 
-- read engagement/run/global summary
-- query graph and attack paths
-- list queue/action tree/executions/findings/risk
-- enqueue root action
-- reprioritize/cancel/pause/resume
-- receive or poll World State changes
+- Engagement、Run、全体要約を読む
+- グラフと攻撃経路を検索する
+- Queue、Actionの親子関係、実行履歴、Finding、危険度を一覧する
+- 起点Actionを投入する
+- 優先順位変更、中止、一時停止、再開を行う
+- 世界状態の変更を購読または定期確認する
 
-Worker-oriented operations:
+Worker向けの操作:
 
-- register Worker identity and capabilities
-- lease compatible action
-- renew lease/heartbeat
-- start/finish execution
-- upload artifact and ingest result
-- enqueue bounded child action
-- complete/fail/release action
+- Workerの識別情報と実行能力を登録する
+- 処理可能なActionを取得する
+- 取得期限を更新する
+- 実行試行を開始・終了する
+- Artifactを登録し、結果を取り込む
+- 制限内の子Actionを投入する
+- Actionを完了、失敗、解放する
 
-APIはController roleとWorker roleを分離し、Workerがglobal policyや他Workerのleaseを変更できないようにする。
+戦術管制用とWorker用の役割を分離し、Workerが全体規約や他Workerの取得権を変更できないようにする。
 
-## 8. Consistency and concurrency
+## 8. 整合性と同時実行
 
-- action leaseはDB transaction内でcompare-and-setする。
-- lease ownerに加えてfencing token/lease versionを持たせ、期限切れWorkerの遅延writeを拒否する。
-- enqueueはengagement単位のdedupe keyでactive actionの重複を防ぐ。
-- artifact ingestはidempotency keyまたはsha256で再送に耐える。
-- ControllerはWorld State versionを用いて古いsnapshotに基づく重複計画を抑制する。
-- SQLite構成は単一Sonobat processをwriter境界とし、複数processがDB fileを直接共有しない。
+- Actionの取得はデータベーストランザクション内で条件付き更新する。
+- 取得者に加えて世代番号を持たせ、期限切れWorkerによる遅延更新を拒否する。
+- Action投入時はEngagement単位の重複排除キーで、実行中Actionの重複を防ぐ。
+- Artifactの取り込みは冪等性キーまたはSHA-256により再送へ耐える。
+- 戦術管制は世界状態の版を使い、古い状態に基づく重複計画を抑制する。
+- SQLite構成では単一Sonobatプロセスを書き込み境界とし、複数プロセスがDBファイルを直接共有しない。
 
-## 9. Security boundary
+## 9. セキュリティ境界
 
-- engagementにtarget scope、exclusion、rate limit、許可action/capabilityを保存する。
-- Workerは認証されたidentityと宣言済みcapabilityを持つ。
-- executableはallowlistから選び、引数は構造化schemaで検証する。
-- shell interpolationと任意shell commandを禁止する。
-- credential/token/target secretをlog、error、queue paramsへ不用意に保存しない。
-- artifact path、size、content type、retentionを検証する。
-- HTTPではTLS、authentication、role authorization、session isolation、request size limitを必須とする。
-- Controller/Workerの判断とSonobatの状態遷移を監査eventとして記録する。
+- Engagementに対象範囲、除外対象、通信頻度制限、許可するActionと権限を保存する。
+- Workerは認証済みの識別情報と、事前に宣言した実行能力を持つ。
+- 実行ファイルは許可一覧から選び、引数は構造化されたスキーマで検証する。
+- シェル展開と任意のシェルコマンドを禁止する。
+- 認証情報や対象の秘密情報をログ、エラー、Queue引数へ不用意に保存しない。
+- Artifactのパス、容量、内容種別、保存期間を検証する。
+- HTTPではTLS、認証、役割による認可、セッション分離、要求容量制限を必須とする。
+- 戦術管制とWorkerの判断、Sonobatの状態遷移を監査記録へ残す。
 
-## 10. Failure handling
+## 10. 障害時の動作
 
-| Failure | Expected behavior |
+| 障害 | 期待する動作 |
 |---|---|
-| Worker crash | lease expiry後に別Workerがretry |
-| Duplicate delivery | dedupe/idempotencyにより二重実行・二重ingestを抑制 |
-| Late Worker result | fencing token不一致なら状態更新を拒否し、artifactはorphan扱いで監査可能にする |
-| Sonobat disconnect | Workerは新規実行を始めず、安全なcheckpointからretry |
-| Controller crash | queue/Workerは継続可能。復帰後にWorld Stateから再計画 |
-| Policy changed | 未開始actionを再検証し、違反actionをblock/cancel |
-| Child explosion | depth/count/budget制限で拒否しControllerへescalate |
+| Worker停止 | 取得期限後に別Workerが再試行する |
+| 重複配信 | 重複排除と冪等性により二重実行・二重取り込みを抑制する |
+| 古いWorkerからの結果 | 世代番号が一致しなければ状態更新を拒否し、Artifactは監査可能な孤立状態で残す |
+| Sonobatとの切断 | Workerは新しい実行を始めず、安全な地点から再試行する |
+| 戦術管制の停止 | QueueとWorkerは継続可能とし、復帰後に世界状態から再計画する |
+| 規約変更 | 未開始Actionを再検証し、違反するActionを保留または中止する |
+| 子Actionの増殖 | 深さ、件数、予算の制限で拒否し、戦術管制へ判断を戻す |
 
-## 11. Delivery phases
+## 11. 実装段階
 
-### Phase 1: Formalize local semantics
+### 第1段階: ローカル環境での意味論確立
 
-- action tree、child constraints、completion policyを仕様化
-- repository contractとSQLite migrationを追加
-- lease expiry、retry、fencing、child validationのtestを追加
-- stdio MCPの後方互換性を維持
+- Actionの親子関係、子作成条件、完了規約を仕様化する
+- リポジトリ共通契約とSQLiteマイグレーションを追加する
+- 取得期限、再試行、世代番号、子Action検証のテストを追加する
+- 標準入出力MCPの後方互換性を維持する
 
-### Phase 2: Worker boundary
+### 第2段階: Workerの分離
 
-- standalone Worker package/process
-- capability registry、tool allowlist、scope/policy validator
-- structured executable/args runners
-- execution/artifact/ingest reporting
+- 独立したWorkerパッケージまたはプロセス
+- 実行能力の登録、ツール許可一覧、対象範囲・規約検証
+- 構造化した実行ファイルと引数による実行機構
+- 実行履歴、Artifact、取り込み結果の報告
 
-### Phase 3: Networked Sonobat
+### 第3段階: Sonobatのネットワーク対応
 
-- authenticated Streamable HTTP/internal API
-- session/role isolation、request limits
-- PostgreSQL adapterとSQLite/PostgreSQL contract tests
-- Controller/WorkerがDBへ直接接続しない構成
+- 認証済みのStreamable HTTPまたは内部HTTP接続口
+- セッションと役割の分離、要求容量制限
+- PostgreSQL対応とSQLite/PostgreSQL共通契約テスト
+- 戦術管制とWorkerがDBへ直接接続しない構成
 
-### Phase 4: Tactical Controller
+### 第4段階: 戦術管制
 
-- global-state projection
-- planning/replanning loop
-- budget、priority、stop conditions、escalation
-- event-driven updateまたはefficient polling
+- 全体状態の投影
+- 計画と再計画の循環
+- 予算、優先順位、停止条件、上位判断への差し戻し
+- 変更通知または効率的な定期確認
 
-### Phase 5: Materialization and aggregation
+### 第5段階: 状態生成と集計
 
-- finding materializer
-- risk aggregator
-- scheduler
-- observabilityとoperational dashboard向けprojection
+- Finding生成機構
+- 危険度集計機構
+- 定期実行機構
+- 運用監視と画面表示向けの状態投影
 
-## 12. Open decisions
+## 12. 未決事項
 
-1. Workerが作れるchild action kind/capabilityをどの単位で制限するか。
-2. 最大depth、child count、time/cost/request budgetのdefault値。
-3. `waiting_children` をaction stateに追加するか、別dependency tableで表現するか。
-4. 親の成功条件をall/any/best-effortのどれで表現するか。
-5. ControllerがWorld State更新をpollするか、event streamを購読するか。
-6. Worker specializationを静的設定にするか、capability registrationにするか。
-7. MCP Streamable HTTPだけで内部APIを統一するか、Worker用HTTP APIを分けるか。
-8. 最初からPostgreSQLを必須にするか、単一Sonobat writer + SQLiteを移行段階として残すか。
+1. Workerが作れる子Actionの種類と権限を、どの単位で制限するか。
+2. 最大深さ、子Action数、時間、費用、通信回数の既定予算。
+3. `waiting_children` をAction状態に追加するか、別の依存関係テーブルで表現するか。
+4. 親の成功条件を、全件成功、いずれか成功、可能な範囲で成功のどれにするか。
+5. 戦術管制が世界状態を定期確認するか、変更通知を購読するか。
+6. Workerの専門化を静的設定にするか、実行能力の登録方式にするか。
+7. MCP Streamable HTTPだけで内部接続口を統一するか、Worker専用HTTP接続口を分けるか。
+8. 最初からPostgreSQLを必須にするか、単一SonobatとSQLiteを移行段階として残すか。
 
-## 13. Current implementation reuse
-
-現行v0.5.2から再利用できるもの:
+## 13. 現行実装から再利用できるもの
 
 - `engagements`, `runs`, `action_queue`, `action_executions`
-- `parent_action_id`, priority, dedupe, attempt, lease owner/expiry
-- action/execution repositoriesと `ops` MCP tool
-- artifact ingest、AttackDataGraph、finding/risk repositories
+- `parent_action_id`、優先順位、重複排除、試行回数、取得者、取得期限
+- Actionと実行履歴のリポジトリ、`ops` MCPツール
+- Artifact取り込み、AttackDataGraph、Findingと危険度のリポジトリ
 
-追加・強化が必要なもの:
+追加または強化が必要なもの:
 
-- action tree queryとparent/child validation
-- lease renew、fencing token、expired lease recovery
-- capability/budget/policy model
-- child completion semanticsとescalation
-- Controller/Worker identitiesとrole authorization
-- standalone WorkerとTactical Controller
-- network transportとDB adapter boundary
+- Actionの親子検索と親子整合性の検証
+- 取得期限更新、世代番号、期限切れActionの回収
+- 実行能力、予算、規約のモデル
+- 子Actionの完了規約と戦術管制への差し戻し
+- 戦術管制とWorkerの識別情報、役割による認可
+- 独立したWorkerと戦術管制
+- ネットワーク接続とデータベース差異を隔離する境界
