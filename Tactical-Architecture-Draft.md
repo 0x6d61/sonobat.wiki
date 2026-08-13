@@ -1,4 +1,4 @@
-# MissionとWaveによる戦術管制案
+# Missionによる戦術管制案
 
 > 状態：検討用の草案。
 > このページは将来の構成案を示すものであり、現行版の実装状況は示さない。
@@ -9,13 +9,13 @@
 
 この構成では、全体を判断する戦術管制と、局所問題を処理するWorkerを分離する。
 
-戦術管制は一回の判断で並列実行できるAction群を作り、各ActionをMissionとしてSubAgentへ渡す。
+戦術管制は次に実行するActionを選び、各ActionをMissionとしてSubAgentへ渡す。
 
 SubAgentの結果をSonobatへ保存した後、戦術管制は更新後の世界状態から次のAction群を作る。
 
 ```text
                        戦術管制
-                  世界状態を読み、Waveを作る
+                  世界状態を読み、Actionを選ぶ
                            │
                 ┌──────────┼──────────┐
                 ▼          ▼          ▼
@@ -40,13 +40,11 @@ Sonobatへ登録する作業単位を**Action**と呼ぶ。
 
 Workerへ渡すActionの目的、対象、既知の事実、期待する出力、停止条件をまとめたものを**Mission**と呼ぶ。
 
-戦術管制が同じ時点の世界状態から作り、並列実行するAction群を**Wave**と呼ぶ。
-
 Missionを処理するSubAgentの役割を**Worker**と呼ぶ。
 
 ## SonobatとAgentの境界
 
-SonobatはMCPサーバーとして世界状態、Wave、Action、Mission、実行履歴、Artifactを保存する。
+SonobatはMCPサーバーとして世界状態、Action、Mission、実行履歴、Artifactを保存する。
 
 Sonobatは世界状態の検索、Missionの取得、結果の登録に必要なMCPツールを提供する。
 
@@ -62,13 +60,17 @@ SubAgentの起動方法と利用できるツールはAgent基盤ごとに異な�
 
 戦術管制は、Sonobatから世界状態と未完了Actionを読み、次に調べる局所問題を選ぶ。
 
-独立して処理できる局所問題は同じWaveへまとめ、それぞれをMissionとして登録する。
+戦術管制は選んだ局所問題をそれぞれMissionとして登録する。
 
-戦術管制はMission IDを渡してSubAgentを起動し、各SubAgentの終了を待つ。
+独立して処理できるMissionが複数ある場合、戦術管制は複数のSubAgentを並列に起動できる。
 
-Wave内のSubAgentが終了した後、戦術管制はSonobatから世界状態を読み直す。
+戦術管制はMission IDを渡してSubAgentを起動し、必要な時点でSonobatから世界状態を読み直す。
 
-一部のMissionが失敗した場合も、成功したMissionの結果は世界状態へ残し、次のWaveを決める材料にする。
+一部のMissionが失敗した場合も、成功したMissionの結果は世界状態へ残し、次のActionを決める材料にする。
+
+どのMissionを同時に起動し、どの時点で再判断するかは戦術管制の実行時の判断とする。
+
+Sonobatには並列実行のまとまりを表す単位を追加しない。
 
 戦術管制が使うAgent製品、SubAgentの最大並列数、再計画の方法はSonobatの仕様では定めない。
 
@@ -117,7 +119,6 @@ Missionは実行コマンドそのものではなく、Workerが処理する局�
 ```json
 {
   "actionId": "action-123",
-  "waveId": "wave-4",
   "kind": "endpoint_discovery",
   "objective": "対象サービスの未発見Endpointを列挙する",
   "targets": [
@@ -134,7 +135,7 @@ Missionは実行コマンドそのものではなく、Workerが処理する局�
 
 Missionには次の情報を持たせる。
 
-- Action IDとWave ID
+- Action ID
 - Actionの種類
 - 自然言語で記述した目的
 - 対象を示す型付き参照の配列
@@ -242,50 +243,17 @@ Action Contextはグラフ全体を返さない。
 
 Missionの種類と対象Nodeから必要な範囲を決め、対象と無関係な認証情報やArtifactを除外する。
 
-## Waveの構造
-
-WaveはRunの中に作成する。
-
-```text
-Run
- ├─ Wave 1
- │   ├─ Action A
- │   ├─ Action B
- │   └─ Action C
- ├─ Wave 2
- │   ├─ Action D
- │   └─ Action E
- └─ Wave 3
-     └─ Action F
-```
-
-Waveには次の情報を持たせる。
-
-- Engagement IDとRun ID
-- Wave番号
-- 作成時点の世界状態を識別する情報
-- 状態
-- 作成日時と完了日時
-
-Actionには `wave_id` を追加し、どの判断時点で作られたMissionかを追跡する。
-
-Waveの状態は `planned`、`running`、`completed`、`partial`、`canceled` とする。
-
-一つ以上のActionが失敗しても、他のActionの結果を利用できる場合は `partial` とする。
-
 ## Actionの親子関係
 
-戦術管制がWaveへ登録するActionを**起点Action**と呼ぶ。
+戦術管制が登録するActionを**起点Action**と呼ぶ。
 
 WorkerがMissionの処理中に派生させたActionを**子Action**と呼ぶ。
 
 子Actionは親と同じEngagementとRunを継承する。
 
-子Actionは原則として親と同じWaveへ属するが、戦術管制の再判断が必要な場合はQueueへ残し、次のWaveで採用する。
-
 初期実装では、Workerが作成した子Actionを自動実行しない。
 
-戦術管制が世界状態と子Actionを確認し、実行するActionを次のWaveへ登録する。
+戦術管制が世界状態と子Actionを確認し、実行するActionを選ぶ。
 
 この扱いにより、Workerが局所問題の範囲を超えてSubAgentを増殖させることを防ぐ。
 
@@ -293,15 +261,15 @@ WorkerがMissionの処理中に派生させたActionを**子Action**と呼ぶ。
 
 ```text
 1. 戦術管制が世界状態を読む
-2. 戦術管制がWaveとMissionを登録する
+2. 戦術管制がActionを選び、Missionを登録する
 3. 戦術管制がMission IDを渡してSubAgentを起動する
 4. WorkerがMissionとAction Contextを取得する
 5. Workerがツールを実行する
 6. Workerが実行履歴、Artifact、取り込み結果を登録する
 7. Workerが必要に応じて子Actionを登録する
 8. WorkerがActionを完了または失敗にする
-9. 戦術管制がWaveの結果と更新後の世界状態を読む
-10. 戦術管制が次のWaveを作る
+9. 戦術管制が更新後の世界状態と未完了Actionを読む
+10. 戦術管制が次に実行するActionを選ぶ
 ```
 
 ## 現行実装との差分
@@ -309,8 +277,6 @@ WorkerがMissionの処理中に派生させたActionを**子Action**と呼ぶ。
 現行のv0.5.2にはRun、Action Queue、`parent_action_id`、実行履歴、Artifact、AttackDataGraphがある。
 
 Actionの目的と対象は自由形式の `params_json` に保存できるが、Missionとして検証するスキーマはない。
-
-Waveを保存するテーブルと、ActionをWaveへ関連付ける列はない。
 
 WorkerがMission単位の局所情報を取得するMCP操作もない。
 
@@ -338,14 +304,6 @@ WorkerがMission単位の局所情報を取得するMCP操作もない。
 - ffufとnucleiの正規化処理でHTTP Originを解決する
 - Virtual Host探索結果をHTTP Originへ関連付ける
 
-### Wave
-
-- Waveを保存する新しいMigrationを追加する
-- Actionへ `wave_id` を追加する
-- Waveの作成、開始、完了、中止、一覧を扱うRepositoryを追加する
-- WaveとMissionを登録するMCP操作を追加する
-- WaveごとのActionと実行結果を取得するMCP操作を追加する
-
 ### MCP操作
 
 - 戦術管制向け操作とWorker向け操作を区別できる名前と入力スキーマにする
@@ -367,7 +325,7 @@ WorkerがMission単位の局所情報を取得するMCP操作もない。
 
 - 親からEngagementとRunを継承する子Action登録操作を追加する
 - 親Actionと対象Nodeの存在を検証する
-- 子Actionを自動実行せず、戦術管制が次のWaveへ採用できる状態で保存する
+- 子Actionを自動実行せず、戦術管制が採用できる状態で保存する
 - 親子関係とActionの系統を取得できるようにする
 
 ### テスト
@@ -376,21 +334,18 @@ WorkerがMission単位の局所情報を取得するMCP操作もない。
 - Host、Service、Endpoint、Input、Finding、複数対象を指定したMissionを検証する
 - 同じPort上の異なるHTTP Originにある同一Pathを区別できることを検証する
 - 異なるEndpointにある同名Inputを区別できることを検証する
-- Waveの状態遷移とActionの関連付けを検証する
 - 戦術管制向け操作とWorker向け操作の入力範囲を検証する
 - Worker向け操作がMission外の状態を変更できないことを検証する
 - Workerが対象外NodeのAction Contextを取得できないことを検証する
-- 実行履歴とArtifactからAction、Wave、Runまでの由来を検証する
+- 実行履歴とArtifactからActionとRunまでの由来を検証する
 - 子Actionが親のEngagementとRunを継承することを検証する
 
 SubAgentの起動、戦術管制の判断、Workerによるコマンド実行、MCPクライアントの実装はSonobatの範囲に含めない。
 
 ## 未決事項
 
-次の五点は実装前に決める必要がある。
+次の三点は実装前に決める必要がある。
 
-1. Wave作成時点の世界状態を、時刻、連番、監査Event IDのどれで識別するか。
-2. Workerが登録した子Actionを同じWaveへ追加できる条件を設けるか、常に次のWave候補とするか。
-3. Action Contextで辿るEdgeの種類と深さをAction種類ごとに固定するか。
-4. Missionの期待する出力と停止条件を列挙値にするか、自然言語を許可するか。
-5. 既存の `vhost` をHTTP Originへ拡張するか、新しい `http_origin` Nodeを追加するか。
+1. Action Contextで辿るEdgeの種類と深さをAction種類ごとに固定するか。
+2. Missionの期待する出力と停止条件を列挙値にするか、自然言語を許可するか。
+3. 既存の `vhost` をHTTP Originへ拡張するか、新しい `http_origin` Nodeを追加するか。
