@@ -1,7 +1,8 @@
 # MissionとActionによる戦術管制案
 
 > 状態：検討用の草案。
-> このページは将来の構成案を示すものであり、現行版の実装状況は示さない。
+> このページは設計判断と実装履歴を残す。
+> 現行仕様は[[Architecture]]、実装状況は[[Implementation Status]]を正本とする。
 
 ## 設計の目的
 
@@ -391,7 +392,7 @@ WorkerはArtifactをEngagement、Run、Mission、Action、Executionへ関連付�
 
 ツール固有のParser、正規化処理、`ingest_file` はSonobat Coreから削除している。
 
-Observationの保存とNode、Edgeへの反映は一つのトランザクションで実行する。
+Observationの保存、NodeとEdgeの反映、Findingの作成または更新は一つのトランザクションで実行する。
 
 ## Sonobatで実装する範囲
 
@@ -404,7 +405,7 @@ Observationの保存とNode、Edgeへの反映は一つのトランザクショ�
 - Actionの型付き対象参照が存在し、MissionとEngagementの対象範囲に含まれることを検証する（実装済み）
 - Mission TreeとAction Contextを取得するMCP操作を追加する（実装済み）
 - 子Actionへ親のEngagement、Run、Missionを継承する（実装済み）
-- 子Actionを自動実行せず、戦術管制が採用できる状態で保存する
+- 子Actionを自動実行せず、戦術管制が採用できる状態で保存する（実装済み）
 
 ### Artifact TreeとObservation
 
@@ -419,39 +420,39 @@ Observationの保存とNode、Edgeへの反映は一つのトランザクショ�
 
 ### Attack Data Graph
 
-- 汎用的なObservationからNodeとEdgeを登録する操作を追加する
-- Node型とEdge型を拡張できる登録規約を定義する
-- Network EndpointをAddress、Transport、Portの組で識別する
-- HTTP OriginをScheme、Host名、Portの組で識別する
-- Web EndpointをHTTP Origin、Method、Pathの組で識別する
-- Web Endpoint固有のInputをWeb Endpoint、Location、Nameの組で識別する
-- 既存のService、Endpoint、Inputとの移行方法を決める
+- 汎用的なObservationからNodeとEdgeを登録する操作を追加する（実装済み）
+- Node型とEdge型を拡張できる登録規約を定義する（実装済み）
+- Network EndpointをAddress、Transport、Portの組で識別する（実装済み）
+- HTTP OriginをScheme、Host名、Portの組で識別する（実装済み）
+- Web EndpointをHTTP Origin、Method、Pathの組で識別する（実装済み）
+- Inputを親Node、Location、Nameの組で識別する（実装済み）
+- 既存のServiceとEndpointを残し、新モデルを追加するMigrationを定義する（実装済み）
 
 ### MCP操作
 
-- 戦術管制向け操作とWorker向け操作を区別できる名前と入力スキーマにする
-- Worker向け操作でAction IDを必須にする
-- Worker向け操作がActionの対象範囲外を更新しないことを検証する
-- 一つのMCP接続で戦術管制とSubAgentの双方が必要な操作を利用できるようにする
-- 将来profileを追加できるよう、共通処理をMCP登録部分から分離する
+- 戦術管制向け操作とWorker向け操作を区別できる名前と入力スキーマにする（実装済み）
+- Worker向けのExecutionとArtifactをlease中のActionへ関連付ける（実装済み）
+- MissionとActionの対象がEngagementのscopeに含まれることを検証する（実装済み）
+- 一つのMCP接続で戦術管制とSubAgentの双方が必要な操作を利用できるようにする（実装済み）
+- MCP profileによる技術的な権限分離は将来構成とする
 
 ### Parserの削除
 
-- Sonobat Coreが受け取るObservationの共通スキーマを定義する
-- WorkerがArtifactを読み、Observationを登録するためのMCP操作を追加する
-- 既存のnmap、ffuf、nuclei Parserとツール固有の取り込み処理を削除する
+- Sonobat Coreが受け取るObservationの共通スキーマを定義する（実装済み）
+- WorkerがArtifactを読み、Observationを登録するためのMCP操作を追加する（実装済み）
+- 既存のnmap、ffuf、nuclei Parserとツール固有の取り込み処理を削除する（実装済み）
 
 ### テスト
 
-- Missionの達成条件、対象範囲、状態遷移を検証する
-- ActionがMissionに所属し、子Actionが親のMissionを継承することを検証する
-- WorkerがActionの対象範囲外を取得または更新できないことを検証する
-- ExecutionとArtifactからAction、Mission、Runまでの由来を検証する
-- ObservationからArtifactと登録主体を追跡できることを検証する
-- Node、Edge、Findingから根拠となるObservationを追跡できることを検証する
-- 同じArtifactを再処理した場合の重複排除を検証する
-- 同じPort上の異なるHTTP Originにある同一Pathを区別できることを検証する
-- 異なるWeb Endpointにある同名Inputを区別できることを検証する
+- Missionの対象範囲と状態遷移を検証する（実装済み）
+- ActionがMissionに所属し、子Actionが親のMissionを継承することを検証する（実装済み）
+- Action Contextから対象外の機密情報を除外することを検証する（実装済み）
+- ExecutionとArtifactからAction、Mission、Runまでの由来を検証する（実装済み）
+- ObservationからArtifactと登録主体を追跡できることを検証する（実装済み）
+- Node、Edge、Findingから根拠となるObservationを追跡できることを検証する（実装済み）
+- 同じArtifactを再処理した場合の重複排除を検証する（実装済み）
+- 同じPort上の異なるHTTP Originにある同一Pathを区別できることを検証する（実装済み）
+- 異なる親Nodeにある同名Inputを区別できることを検証する（実装済み）
 
 SubAgentの起動、戦術管制の判断、Workerによるコマンド実行、MCPクライアントの実装はSonobatの範囲に含めない。
 
