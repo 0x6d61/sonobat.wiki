@@ -111,7 +111,11 @@ Sonobatは特定ツールや固定的な攻撃手順に依存しない。
 
 調査対象をEntity、対象間の関係をRelationとして保存する。
 
-対象IP、Virtual Host、公開ポート、Service、重要なWeb Endpoint、Credential、Hash、Key、TokenはEntityとして表現できる。
+対象IP、Virtual Host、公開ポート、Service、重要なWeb Endpoint、CredentialはEntityとして表現できる。
+
+Password Hash、Private Key、API Key、Token、Certificateは独立したEntity型にせず、`Credential.kind`で区別する。
+
+認可されたMCPクライアントからの通常のqueryには、Credentialの `value`を保存値のまま返す。
 
 EntityとRelationの集合がAttack Data Graphである。
 
@@ -205,4 +209,6 @@ MCP Serverはprofileごとに操作を制限し、WorkerによるMission完了�
 
 Artifactの登録と参照では、絶対パスとArtifact用ディレクトリ外への逸脱を拒否する。
 
-Credential、Key、Tokenなどの秘密情報はログとMCP errorへ出さない。
+Credentialの `value`は通常のqueryで返すが、サーバーログとMCP errorには出さない。
+
+Credentialを含むDBとArtifact用ディレクトリはGitへ追加しない。

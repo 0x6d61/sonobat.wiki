@@ -74,14 +74,25 @@ Entityの例は次のとおりである。
 - Web Endpoint
 - Account
 - Credential
-- Hash
-- Key
-- Token
 - Vulnerability
 
 Credentialはペネトレーションテスト中に発見した資格情報を表し、Attack Data Graphの一部として保存する。
 
-資格情報の値をログやMCP errorへ出してはならない。
+Password、Password Hash、Private Key、API Key、Access Token、Refresh Token、Session Token、Certificateは別のEntity型にせず、`Credential.kind`で区別する。
+
+```text
+Credential
+ ├─ kind
+ ├─ principal
+ ├─ value
+ └─ state
+```
+
+認可されたMCPクライアントからの通常のqueryには、Credentialの `value`を保存値のまま返す。
+
+一方、サーバーログとMCP errorにはCredentialの `value`を出さない。
+
+Credentialを含むDBとArtifact用ディレクトリはGitへ追加しない。
 
 ### Relation
 
