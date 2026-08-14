@@ -1,63 +1,37 @@
 # 用語と責務
 
-このページはSonobatのドメイン上の用語と責務を定義する。
+このページはSonobatの目標となるドメイン設計を定義する。
 現在の物理スキーマと実装構成は[[Architecture]]を参照する。
 
-Sonobatが扱う情報を、運用、証跡、対象モデル、評価の四領域に分ける。
-
-この分類は保存先を決めるための境界であり、画面やMCP toolの分類ではない。
+Sonobatが管理する情報は、運用、対象モデル、評価、証跡参照の四領域に分ける。
 
 ```text
 運用
  ├─ Engagement
  ├─ Mission
- ├─ Action
- └─ Execution
-
-証跡
- ├─ Artifact
- └─ Observation
+ └─ Action
 
 対象モデル
  ├─ Entity
  └─ Relation
 
 評価
- ├─ Finding
- ├─ Finding Event
- ├─ Attack Hypothesis
- └─ Score History
+ ├─ 脆弱性仮説
+ ├─ 検証結果
+ ├─ 成立条件
+ └─ 棄却した仮説
+
+証跡参照
+ └─ Artifact
 ```
-
-## 四領域の境界
-
-**運用**は、誰が何を調査し、どの作業を実行したかを管理する。
-
-運用データは調査対象そのものを表さない。
-
-**証跡**は、Workerが取得した原文と、その原文から読み取った内容を保存する。
-
-証跡は観測を記録するが、その内容を現在の事実として確定しない。
-
-**対象モデル**は、調査で識別した対象と、現在採用している対象間の関係を表す。
-
-対象モデルは探索に使う現在の投影であり、観測と訂正の履歴は証跡に残す。
-
-**評価**は、対応すべき問題と、成立する可能性がある攻撃経路を管理する。
-
-評価は対象モデルを参照するが、対象そのものとは区別する。
 
 ## 運用
 
 ### Engagement
 
-調査を実施するには、許可された対象範囲と方針を一つの単位として管理する必要がある。
+許可された調査範囲と方針を管理する単位を**Engagement**と呼ぶ。
 
-この単位を**Engagement**と呼ぶ。
-
-Engagementはscopeとpolicyを保持し、配下のMissionとActionが越えてはならない境界を定める。
-
-Engagementは一回のコマンド実行や一回の調査周期を表さない。
+Engagementは対象、実施期間、禁止事項など、配下のMissionとActionが越えてはならない境界を保持する。
 
 ### Mission
 
@@ -65,53 +39,23 @@ Engagementは一回のコマンド実行や一回の調査周期を表さない�
 
 Missionは目的、対象、達成条件、停止条件を保持する。
 
-Missionの達成は戦術管制が判断し、Sonobatは達成条件を自動判定しない。
+「Webの攻撃面を調べる」「取得した資格情報の影響範囲を確認する」がMissionの例である。
 
-「Webの攻撃面を調べる」「取得したCredentialで到達可能なSystemを調べる」がMissionの例である。
+Missionの達成は戦術管制が判断し、Sonobatは自動判定しない。
 
 ### Action
 
 MissionをWorkerが処理できる大きさへ分けた最小作業を**Action**と呼ぶ。
 
-Actionは実行方法ではなく、目的、対象、期待する出力、停止条件を定める。
+Actionは目的、対象、期待する結果、停止条件、状態、担当Worker、試行回数、開始時刻、終了時刻、結果を保持する。
 
-Workerが追加作業を必要と判断した場合は、処理中のActionを親として子Actionを提案する。
+Workerが追加作業を必要と判断した場合は、処理中のActionを親とする子Actionを提案できる。
 
-子Actionは `proposed` 状態で保存し、戦術管制が採用した後に `queued` へ移す。
+子Actionは戦術管制が採用した後に実行対象となる。
 
-### Execution
+RunとExecutionは独立した主要概念にしない。
 
-一つのActionを実際に試した履歴を**Execution**と呼ぶ。
-
-再試行した場合は同じActionに複数のExecutionが属する。
-
-Executionは実行主体、入力、終了状態、終了コード、エラー、開始時刻、終了時刻を記録する。
-
-Actionは「何をするか」を表し、Executionは「実際にどうなったか」を表す。
-
-## 証跡
-
-### Artifact
-
-Workerが取得した原文を**Artifact**と呼ぶ。
-
-標準出力、標準エラー、HTTP response、JSON、ソースコード、スクリーンショット、調査レポートがArtifactの例である。
-
-Artifactは内容を解釈せず、取得元となるEngagement、Mission、Action、Executionを追跡できるようにする。
-
-### Observation
-
-WorkerがArtifactを解釈して読み取った内容を**Observation**と呼ぶ。
-
-Observationは根拠となるArtifact、登録主体、内容、確信度、登録時刻を保持する。
-
-一つのArtifactを複数回解釈した場合は、原文を共有する複数のObservationとして保存する。
-
-ObservationはEntityまたはRelationの根拠になり、FindingまたはAttack Hypothesisの評価に利用される。
-
-Observationと現在採用している事実は同一ではない。
-
-再検証によって解釈が変わっても、元のObservationは証跡として残す。
+一回のAgent活動はActionで追跡し、再試行やWorkerの交代はActionの状態と試行履歴として扱う。
 
 ## 対象モデル
 
@@ -119,23 +63,42 @@ Observationと現在採用している事実は同一ではない。
 
 調査対象として識別し、他の対象と区別して参照するものを**Entity**と呼ぶ。
 
-Host、Network Endpoint、Application、API、Account、Credential、Organization、Dataset、Software ComponentがEntityの例である。
+Entityの例は次のとおりである。
 
-Entityは自然キーによって同じ対象を重複登録しないようにする。
+- IP Address
+- Host
+- Virtual Host
+- Network Endpoint
+- Service
+- Application
+- Web Endpoint
+- Account
+- Credential
+- Hash
+- Key
+- Token
+- Vulnerability
 
-Mission、Action、Artifact、Findingは調査対象ではないため、Entityに含めない。
+Credentialはペネトレーションテスト中に発見した資格情報を表し、Attack Data Graphの一部として保存する。
+
+資格情報の値をログやMCP errorへ出してはならない。
 
 ### Relation
 
 二つのEntity間で現在採用している関係を**Relation**と呼ぶ。
 
-「HostがNetwork Endpointを公開する」「AccountがApplicationで認証できる」「APIがDatasetを返す」がRelationの例である。
+```text
+IP Address ─ identifies ─> Host
+Host ─ exposes ─> Network Endpoint
+Network Endpoint ─ runs ─> Service
+Virtual Host ─ routes_to ─> Application
+Application ─ exposes ─> Web Endpoint
+Credential ─ authenticates_to ─> Service
+```
 
-Relationはsource Entity、relation kind、target Entityを持つ。
+Entity型とRelation型の追加規約はMigrationで定義する。
 
-Relationを支持するObservationは別に保存し、Relationから根拠を追跡できるようにする。
-
-相反するObservationがある場合は履歴をRelationへ埋め込まず、証跡と評価に残す。
+設定ファイルによって実行時に型を増やす方式は採用しない。
 
 ### Attack Data Graph
 
@@ -145,107 +108,111 @@ EntityとRelationを組み合わせた探索用モデルを**Attack Data Graph**
 Attack Data Graph = Entity + Relation
 ```
 
-Attack Data GraphはSonobatが扱う全データの総称ではない。
-
-Mission、Action、Artifact、Finding、Attack HypothesisをGraphへ押し込まない。
+Mission、Action、評価、ArtifactはAttack Data Graphへ含めない。
 
 NodeとEdgeは物理実装を説明するときだけ使い、ドメイン用語にはEntityとRelationを使う。
 
 ## 評価
 
-### Finding
+Agentが判断を再開するために必要な仮説と検証結果を**評価**として保存する。
 
-調査結果のうち、報告、対応、受容の判断が必要な問題を**Finding**と呼ぶ。
+評価には次の情報を含める。
 
-Findingはtitle、severity、confidence、state、対象Entity、根拠を保持する。
+- 脆弱性仮説
+- 仮説の検証結果
+- 初期侵入の成立条件
+- 権限昇格の成立条件
+- 未確認の前提条件
+- 成立を妨げている条件
+- 仮説を支持または否定するArtifact
+- 棄却した高コストな仮説と棄却理由
 
-Vulnerability Entityは対象世界で識別した弱点を表し、Findingはその弱点をどう扱うかという評価を表す。
+棄却した仮説も削除しない。
 
-同じ弱点でもEngagementや評価方針が異なれば、Findingの状態は異なる可能性がある。
+戦術管制が同じ高コストな調査を繰り返さないためである。
 
-### Finding Event
+評価はEntityとRelationを参照するが、調査対象そのものではないためAttack Data Graphとは分けて保存する。
 
-Findingの発見、再観測、状態変更を記録するイベントを**Finding Event**と呼ぶ。
+## 証跡参照
 
-Finding Eventは変更前、変更後、根拠となるArtifact、変更時刻を保持する。
+### Artifact
 
-Findingの現在状態だけを更新して履歴を失うことを避けるために保存する。
+Sonobatの外部に保存したファイルへの参照を**Artifact**と呼ぶ。
 
-### Attack Hypothesis
-
-複数のEntity、Relation、Observationを結び、目的へ到達できる可能性を表した攻撃仮説を**Attack Hypothesis**と呼ぶ。
-
-Attack Hypothesisは、単にGraph上で見つかった経路ではない。
-
-順序、前提条件、blocker、未確認のStep、代替Step、成功確率を持つため、専用の評価データとして扱う。
+初期実装では次の情報だけを保持する。
 
 ```text
-Attack Hypothesis
- ├─ Objective
- ├─ Steps
- ├─ Preconditions
- ├─ Blockers
- ├─ Supporting Observations
- ├─ Status
- └─ Current Score
+Artifact
+ ├─ id
+ ├─ action_id
+ └─ path
 ```
 
-戦術管制はAttack Hypothesisを比較し、次に検証するActionを決める。
+Artifactの `path` は、`SONOBAT_ARTIFACT_DIR`を基準とする相対パスとして保存する。
 
-Sonobatは仮説と根拠を保存するが、どの仮説を採用するかは判断しない。
+環境変数が未設定の場合、`SONOBAT_ARTIFACT_DIR`の既定値は `~/.sonobat/artifacts` とする。
 
-### Score History
+```text
+DBに保存する値:
+engagements/example/missions/web-surface/actions/scan-ports/output.xml
 
-FindingまたはAttack Hypothesisの評価値が変化した履歴を**Score History**と呼ぶ。
+実際のファイル:
+~/.sonobat/artifacts/engagements/example/missions/web-surface/actions/scan-ports/output.xml
+```
 
-Score Historyは評価値、評価方式、変更理由、根拠、記録時刻を保持する。
+Sonobatは起動時に `~` をホームディレクトリへ展開する。
 
-現在値だけを上書きせず、追加の証拠やblockerによって評価が変わった過程を追跡する。
+相対パスを解決した結果がArtifact用ディレクトリの外へ出る場合は登録と参照を拒否する。
+
+絶対パスと、`../`によってArtifact用ディレクトリの外へ出るパスも受け付けない。
+
+SHA-256、ファイルサイズ、MIME type、検証状態は初期実装に含めず、必要になった時点で追加する。
+
+## ファイルに保存する情報
+
+次の情報はDBへ取り込まず、Artifact用ディレクトリへファイルとして保存する。
+
+- Nmap、ffuf、linPEASなどの生出力
+- HTTP raw response
+- Exploit試行の標準出力と標準エラー
+- 大量の列挙結果
+- PCAP
+- 取得したソースコード
+- 辞書
+- スクリーンショット
+- セッションログ
+
+Workerはファイルを解釈し、後続の判断に必要な情報だけをEntity、Relation、評価としてSonobatへ登録する。
+
+Sonobat CoreはNmapやffufなどの固有形式を知らない。
+
+決定的なParserが必要な場合は、Sonobat Coreの外部にある任意のAdapterとして利用する。
 
 ## 情報の流れ
 
-Workerが取得したデータは、証跡を経由して対象モデルと評価へ反映する。
-
 ```text
 Engagement
-  └─ Mission
-       └─ Action
-            └─ Execution
-                 └─ Artifact
-                      └─ Observation
-                           ├─ Entity
-                           ├─ Relation
-                           ├─ Finding
-                           └─ Attack Hypothesis
+ └─ Mission
+     └─ Action
+         ├─ Artifactへの相対パス
+         ├─ EntityとRelationの更新
+         └─ 仮説と検証結果の更新
 ```
 
-EntityとRelationからは根拠となるObservationを辿り、Observationから原文のArtifactと実行したActionまで戻れるようにする。
+CredentialなどのEntityから、その発見根拠となるArtifactを参照できるようにする。
 
-FindingとAttack Hypothesisからも、評価に使用したObservationとArtifactを追跡できるようにする。
+Artifactからは、そのファイルを取得したAction、Mission、Engagementまで辿れるようにする。
 
 ## SonobatとAgentの責務
 
-Sonobatは四領域のデータ、関連、状態遷移、証跡を保存する。
+Sonobatは四領域の構造化データ、関連、状態遷移、Artifactへの相対パスを保存する。
 
-SonobatはSubAgentを起動せず、外部コマンドを実行せず、Missionの達成やAttack Hypothesisの採用を判断しない。
+Sonobatは外部コマンドを実行せず、SubAgentを起動せず、Missionの達成や仮説の採否を判断しない。
 
-戦術管制はMissionを管理し、対象モデルと評価を読んで、次のActionとAttack Hypothesisの採否を決める。
+戦術管制はMissionを管理し、対象モデルと評価を読んで、次のActionと仮説の採否を決める。
 
-Workerは割り当てられたActionだけを処理し、Execution、Artifact、ObservationをSonobatへ登録する。
+Workerは割り当てられたActionを処理し、ツール出力をArtifact用ディレクトリへ保存する。
+
+WorkerはArtifactへの相対パスと、出力から読み取ったEntity、Relation、評価をSonobatへ登録する。
 
 Workerが必要な追加作業を見つけた場合は、親Actionの範囲内で子Actionを提案する。
-
-## 分類例
-
-| 情報 | 領域 | 保存する概念 |
-|---|---|---|
-| `example.test` | 対象モデル | Entity |
-| `tcp/443` | 対象モデル | Entity |
-| `alice`という利用者アカウント | 対象モデル | Entity |
-| `alice`が管理画面へログインできる | 対象モデル | Relation |
-| ログイン成功時のHTTP response | 証跡 | Artifact |
-| responseからログイン成功を読み取った記録 | 証跡 | Observation |
-| 管理画面に認可不備があるという報告対象 | 評価 | Finding |
-| Credential取得から管理画面到達までの経路候補 | 評価 | Attack Hypothesis |
-| 仮説の成功確率が0.6から0.9へ変わった記録 | 評価 | Score History |
-| 管理画面の認可を検証する作業 | 運用 | Action |
