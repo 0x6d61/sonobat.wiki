@@ -4,6 +4,8 @@
 
 現在の仕様は[[Architecture]]を正本とする。
 
+Mission、Action、Entity、Relation、Findingの定義は[[Terms and Responsibilities]]を参照する。
+
 ## 設計の目的
 
 従来のSonobatでは、一つのAgentが戦術の判断と個々の作業を兼ねていた。

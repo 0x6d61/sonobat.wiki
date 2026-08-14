@@ -2,6 +2,8 @@
 
 このページは現在の実装を記述する。
 
+ドメイン用語と情報の配置は[[Terms and Responsibilities]]を参照する。
+
 戦術管制とWorkerを分離した理由は[[Tactical Architecture Draft]]を参照する。
 
 ## 文書の同期ルール
