@@ -2,235 +2,156 @@
 
 このページは現在の実装を記述する。
 
-ドメイン用語と情報の配置は[[Terms and Responsibilities]]を参照する。
+用語と責務は[[Terms and Responsibilities]]を参照する。
 
-戦術管制とWorkerを分離した理由は[[Tactical Architecture Draft]]を参照する。
+戦術管制とWorkerの連携は[[Tactical Controller and Worker]]を参照する。
 
-## 文書の同期ルール
+未実装の拡張は[[Future Design]]を参照する。
 
-実装と記述が競合する場合は、`src/`、Migration、testを正とする。
+## 文書の同期
 
-MCP tool、resource、schema、repository、transport、entrypoint、環境変数を変更するときは、このページを同じ変更単位で更新する。
+実装と記述が競合する場合は、source、Migration、testを正とする。
+
+MCP tool、schema、repository、entrypoint、環境変数を変更するときは、このページも同じ変更単位で更新する。
 
 ## 責務
 
-Sonobatは、戦術管制とWorkerがMission、Action、Attack Data Graph、Artifact Treeを共有するMCP Serverである。
+Sonobatは、戦術管制とWorkerが運用情報、Attack Data Graph、評価、Artifactへの参照を共有するMCP Serverである。
 
-Sonobatは調査目的、作業キュー、調査結果、根拠、FindingをSQLiteへ保存する。
+Sonobatは外部コマンドを実行せず、SubAgentを起動せず、Missionの達成や仮説の採否を判断しない。
 
-Sonobatは戦術を判断せず、SubAgentを起動せず、外部コマンドを実行しない。
+~~~text
+戦術管制
+  │ MissionとActionを管理する
+  ▼
+Sonobat tactical profile
+  │
+  ├─ Engagement
+  ├─ Mission
+  ├─ Action
+  ├─ EntityとRelation
+  ├─ Attack Hypothesis
+  └─ Artifact path
+  ▲
+  │ Actionを処理して結果を登録する
+Sonobat worker profile
+  ▲
+  │
+Worker
+~~~
 
-WorkerはSonobatの外部でArtifactを解釈し、Observationとして登録する。
+戦術管制とWorkerは同じSQLite DBを共有する。
 
-## 構成
+## 運用モデル
 
-```text
-                  戦術管制
-                     │
-              MissionとAction
-                     │
-                     ▼
-              Sonobat MCP Server
-       ┌─────────────┼─────────────┐
-       │             │             │
- Mission Tree  Attack Data Graph  Artifact Tree
-       │             │             │
-       └─────────────┼─────────────┘
-                     │
-                     ▼
-            SQLite（Migration v8）
-                     ▲
-                     │
-                  Worker
-        Execution、Artifact、Observation
-```
+運用情報はEngagement、Mission、Actionの三階層で管理する。
 
-`src/index.ts`がstdio transportのentrypointである。
+~~~text
+Engagement
+ └─ Mission
+     ├─ Action
+     └─ Action
+         └─ Child Action
+~~~
 
-## Mission Tree
+RunとExecutionは現在のモデルに含めない。
 
-Missionは戦術管制が達成しようとする調査目的である。
+Actionは状態、試行回数、lease所有者、lease期限、最終エラーを保持する。
 
-ActionはWorkerが処理する最小作業である。
+Workerが提案した子Actionは proposed 状態で保存する。
 
-```text
-Mission
- ├─ Action
- │   └─ Child Action
- └─ Action
-```
-
-Actionの `mission_id` は所属するMissionを表す。
-
-Actionの `parent_action_id` は作業が派生した経緯を表す。
-
-子Actionは親のEngagement、Run、Missionを継承する。
-
-Workerが提案した子Actionは `proposed` 状態で保存し、`poll_action` の取得対象に含めない。
-
-子Actionが対象を省略した場合は親Actionの対象を継承し、対象を指定した場合は親の対象またはその配下のNodeだけを許可する。
-
-戦術管制が `ops` MCP toolの `adopt_action` 操作で採用すると、子Actionを `queued` へ遷移させる。
-
-Missionの達成は戦術管制が判断し、Sonobatは達成条件を機械的に判定しない。
-
-MissionとActionの対象は `node`、`finding`、`action` の型付き参照として検証する。
-
-参照先の存在、Engagement所属、明示されたNodeまたはHostのscopeを登録時に検証する。
+戦術管制が採用するまで、poll_actionはその子Actionを返さない。
 
 ## Attack Data Graph
 
-Attack Data Graphは型付きの `nodes` と `edges` で構成する。
+Attack Data GraphはEntityとRelationで構成する。
 
-Node型とEdge型の追加および意味の変更はMigrationで定義する。
+利用可能なEntity型は entity_kinds、Relation型は relation_kindsへMigrationで登録する。
 
-v6では `graph_node_kinds` と `graph_edge_kinds` に利用可能な型を登録する。
+Entityは型、自然キー、任意のproperties、根拠となるArtifact IDを持つ。
 
-Credentialはペネトレーションテスト中に発見した認証情報を表すNodeである。
+Relationは型、接続元Entity、接続先Entity、任意のproperties、根拠となるArtifact IDを持つ。
 
-CredentialとService、Endpointなどの関係はEdgeで表す。
+NodeとEdgeは現在のモデルに含めない。
 
-Credentialを発見した根拠はObservationからArtifact Treeへ追跡する。
+### Credential
 
-Network EndpointはHost、Transport、Portの組で識別する。
+Password、Password Hash、Private Key、API Key、Token、CertificateはCredential Entityへ統合する。
 
-HTTP OriginはNetwork Endpoint、Scheme、Host名、Portの組で識別する。
+種類は Credential.kind、値は Credential.valueへ保存する。
 
-Web EndpointはHTTP Origin、Method、Pathの組で識別する。
+認可されたMCPクライアントのqueryには Credential.valueを保存値のまま返す。
 
-Migration v8は既存ServiceとEndpointを残しながら新モデルのNodeとEdgeを作成する。
+サーバーログとMCP errorにはCredentialの値を出さない。
 
-## Artifact Tree
+## 評価
 
-Artifact TreeはActionの実行と、調査結果の由来を表す。
+攻撃仮説は attack_hypothesesへ保存する。
 
-```text
-Action
- └─ Execution
-     └─ Artifact
-         └─ Observation
-             ├─ Node
-             ├─ Edge
-             └─ Finding
-```
+仮説は目的、前提条件、blocker、検証結果、状態、棄却理由、根拠Artifactを持つ。
 
-ObservationはWorkerがArtifactから読み取った事実である。
+状態変更は hypothesis_eventsへ追加し、検証または棄却に至った経緯を残す。
 
-`observe` MCP toolはObservationの保存、NodeとEdgeの反映、Findingの作成または更新、各要素の関連付けを一つのトランザクションで実行する。
+棄却した高コストな仮説も削除しない。
 
-いずれかの反映に失敗した場合は、同じ操作で追加または更新したObservation、Node、Edge、Finding、Finding Eventを残さない。
+## Artifact
 
-Finding Eventには根拠となるArtifact IDを保存する。
+ツールの生出力と大容量ファイルはSQLiteへ格納しない。
 
-Workerは `worker` MCP toolでExecutionを開始し、標準出力、標準エラー、生成ファイルをArtifactとして登録する。
+Artifactテーブルは id、action_id、path の三列だけを持つ。
 
-Workerが内容をBase64で渡した場合、Sonobatは `SONOBAT_ARTIFACT_DIR` 配下へ権限 `0600` で保存する。
+pathは SONOBAT_ARTIFACT_DIRを基準とする相対パスである。
 
-既存ファイルを登録する場合は、シンボリックリンクを解決した実体が同じ管理領域内にある通常ファイルだけを受け付ける。
+既定のArtifact用ディレクトリは ~/.sonobat/artifacts/ である。
 
-Sonobatは実データからSHA-256を計算し、Workerが指定した値と一致しないArtifactを拒否する。
+絶対パス、Artifact用ディレクトリの外へ出る相対パス、外部を指すシンボリックリンクは拒否する。
 
-Artifact一件の上限は `SONOBAT_ARTIFACT_MAX_BYTES` で設定し、既定値を10 MiBとする。
+Workerはファイルを書き込んだ後、その相対パスを登録する。
 
-Workerは `poll_action` へ対応可能なAction種類を渡し、その種類に一致するActionだけを取得する。
+## MCP profile
 
-長時間のActionでは、lease所有者が `worker` MCP toolで期限を更新する。
+起動時に SONOBAT_PROFILEを必ず指定する。
 
-期限切れのActionはQueueへ戻し、別のWorkerが再取得できる。
+値は tacticalまたは workerであり、full profileは存在しない。
 
-ArtifactにはEngagement、Run、Mission、Action、Executionの参照を保存する。
-
-Executionを終了するときはlease所有者と期限を検証し、ExecutionとActionを一つのトランザクションで更新する。
-
-失敗したActionは既存の再試行規則に従ってQueueへ戻す。
-
-## Action Context
-
-Action ContextはWorkerが一つのActionを処理するために取得する局所情報である。
-
-`missions` MCP toolの `context` 操作は、Action、Mission、対象Node、関連Edgeを返す。
-
-Action ContextにはEngagementのscopeとpolicy、親Action、先行Execution、Observation、Artifact、Findingも含める。
-
-取得するEdgeの種類と深さはAction種類へ固定しない。
-
-呼び出しごとに対象Node、Edgeの種類、深さを指定する。
-
-Credential Nodeと `secret` に分類されたArtifactは、明示的に要求しない限り返さない。
-
-## Parserを持たない入力
-
-Sonobat Coreはnmap、ffuf、nucleiの出力形式を解釈しない。
-
-専用Parser、normalizer、`ingest_file` はSonobat Coreに含めない。
-
-Workerが任意のArtifactを解釈し、共通のObservation形式でSonobatへ登録する。
-
-`propose` が返すAction種類にも特定の実行ツール名を含めない。
-
-## 永続化
-
-SQLiteと `better-sqlite3` を使用し、`PRAGMA foreign_keys = ON` と `PRAGMA user_version` でMigrationを管理する。
-
-主要テーブルは次のとおり。
-
-| 領域 | テーブル |
-|---|---|
-| Mission Tree | `missions`, `action_queue` |
-| Artifact Tree | `action_executions`, `artifacts`, `observations` |
-| Observationの由来 | `observation_nodes`, `observation_edges`, `observation_findings` |
-| Attack Data Graph | `nodes`, `edges`, `graph_node_kinds`, `graph_edge_kinds` |
-| Operation | `engagements`, `runs` |
-| FindingとRisk | `findings`, `finding_events`, `risk_snapshots` |
-| Knowledge Base | `technique_docs`, `technique_docs_fts` |
-
-Migration v6はMission、ActionのMission所属、Observationの由来、Node型とEdge型の登録表を追加する。
-
-Migration v7はArtifactへMission、Action、Media Type、機密区分を追加する。
-
-Migration v8はNetwork Endpoint、HTTP Origin、Web Endpointと関連Edgeを追加する。
-
-## MCP interface
-
-現在はstdio transportのみを提供する。
-
-### Tools
+### tactical
 
 | Tool | 責務 |
 |---|---|
-| `query` | Node一覧、詳細、Graph走査、summary、attack-path preset |
-| `mutate` | NodeとEdgeの追加、Nodeの更新と削除 |
-| `propose` | Graphの欠損に基づくAction候補 |
-| `search_kb` | HackTricksの全文検索 |
-| `index_kb` | HackTricksの取得と増分index |
-| `ops` | Engagement、Run、Action Queue、子Actionの採用、Execution |
-| `findings` | Finding、Finding Event、Risk Snapshot |
-| `missions` | Mission、Mission Tree、Action Context |
-| `observe` | ObservationとGraph変更の原子的登録 |
-| `worker` | Executionの開始、Artifact登録、子Actionの提案、ExecutionとActionの終了 |
+| engagements | Engagementの作成と参照 |
+| missions | Missionの作成、参照、完了、Tree取得 |
+| actions | Actionの作成、参照、子Actionの採用 |
+| query | EntityとRelationの参照 |
+| mutate | EntityとRelationの登録 |
+| evaluations | 攻撃仮説と検証結果の管理 |
+| search_kb | Knowledge Baseの検索 |
+| index_kb | Knowledge Baseの更新 |
 
-### Resources
+### worker
 
-| URI | 内容 |
+| Tool | 責務 |
 |---|---|
-| `sonobat://nodes` | Node一覧 |
-| `sonobat://nodes/{id}` | Node、Edge、隣接Node |
-| `sonobat://summary` | Node、Edge、Artifactの件数 |
-| `sonobat://techniques/categories` | Technique category一覧 |
+| worker | Actionの取得、期限更新、完了、Artifact登録、子Action提案 |
+| query | EntityとRelationの参照 |
+| mutate | EntityとRelationの登録 |
+| evaluations | 仮説と検証結果の登録 |
 
-## Source layout
+## 永続化
 
-```text
-src/
-├── index.ts
-├── db/
-│   ├── migrate.ts
-│   ├── migrations/       # v0からv8
-│   └── repository/       # Mission、Action、Observation、Graph、Operation
-├── engine/               # propose、KB index、Git、data-dir
-├── mcp/
-│   ├── server.ts
-│   ├── resources.ts
-│   └── tools/
-└── types/
-```
+SQLiteとbetter-sqlite3を使用する。
+
+MigrationはPRAGMA user_versionで管理し、現在の最新版はv9である。
+
+| 領域 | テーブル |
+|---|---|
+| 運用 | engagements、missions、actions |
+| 対象モデル | entities、relations、entity_kinds、relation_kinds |
+| 評価 | attack_hypotheses、hypothesis_events |
+| 証跡参照 | artifacts |
+| Knowledge Base | technique_docs、technique_docs_fts |
+
+## Transport
+
+現在はstdio transportだけを提供する。
+
+src/index.tsがentrypointである。
