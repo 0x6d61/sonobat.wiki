@@ -4,387 +4,262 @@
 
 現在の実装は[[Architecture]]を参照する。
 
-状態遷移、Engagement isolation、EvidenceLink、secret、MCP APIの詳細は、Phase 4の個別設計で確定する。
+状態遷移、Engagement isolation、EvidenceLink、secret、MCP APIの詳細は、Phase 4の個別Issueで確定する。
 
 関連Issueは[#60](https://github.com/0x6d61/sonobat/issues/60)と[#61](https://github.com/0x6d61/sonobat/issues/61)である。
 
-## 設計の対象
+## 方針
 
-Sonobat Coreは、認可されたペネトレーションテストの共有状態と証拠を管理する。
+Sonobat vNextには、DDDの用語体系とClean Architectureの層分割を全面導入しない。
 
-Coreが扱う責務は次の八領域である。
+現在の規模では、抽象化を先に増やすと、ひとつの処理を追うためのファイル数と変換コードが増えるからである。
 
-- authorization boundary
-- shared state
-- objectives
-- bounded work
-- confirmed facts
-- hypotheses
-- evidence references
-- execution coordination
+必要な変更は、MCP handlerとRepositoryに分散した業務ルールを、目的ごとの**Application Use Case**へ集めることである。
 
-Sonobat Coreは、Agentの役割、LLMによる推論、外部コマンドの実行、Knowledge Baseの取得と索引作成を扱わない。
-
-## 採用する構成
-
-vNextは、Domain、Application、Infrastructure、Interfacesの四区分を採用する。
-
-Repository portはApplicationに置く。
-
-DomainがRepositoryを呼ぶ構成にはしない。
-
-永続化を必要とする処理はApplication Use CaseがRepository portを介して実行する。
+この構成を**Application layer中心のモジュラーモノリス**と呼ぶ。
 
 ```text
-                         Composition Root
-                              src/index.ts
-                                  |
-                 +----------------+----------------+
-                 |                                 |
-                 v                                 v
-          Interfaces                         Infrastructure
-          MCP adapter                       SQLite adapter
-                 |                          Filesystem adapter
-                 v                                 |
-          Application <----------------------------+
-          Use Cases and Ports
-                 |
-                 v
-              Domain
-       Entities, Value Objects,
-       Policies, State Transitions
+MCP tools
+    |
+    v
+Application Use Cases
+    |
+    v
+Existing repositories
+    |
+    v
+SQLite and filesystem
 ```
 
-依存方向は次の規則に固定する。
+Domain専用ディレクトリ、Repository port、Infrastructure層、Interfaces層は最初から作らない。
 
-```text
-interfaces     -> application -> domain
-infrastructure -> application -> domain
-composition root -> interfaces + application + infrastructure
-domain         -> no outer layer
-```
+別DB、別transport、独立packageが実際に必要になったときに、その境界だけを追加する。
 
-InfrastructureがApplicationへ依存するのは、Applicationが宣言したportを実装するためである。
+## 最小ディレクトリ構成
 
-InterfacesとInfrastructureは相互に依存しない。
-
-Composition Rootだけが具象adapterを選び、Use Caseへ注入する。
-
-## ディレクトリ構成
-
-最初の移行では、次の構成を上限とする。
+最初の移行では、既存構成にApplication layerを追加する。
 
 ```text
 src/
-├── domain/
-│   ├── engagement.ts
-│   ├── mission.ts
-│   ├── action.ts
-│   ├── graph.ts
-│   ├── hypothesis.ts
-│   ├── artifact.ts
-│   ├── errors.ts
-│   └── policies/
-│       └── engagement-boundary.ts
 ├── application/
-│   ├── ports/
-│   │   ├── engagement-repository.ts
-│   │   ├── mission-repository.ts
-│   │   ├── action-repository.ts
-│   │   ├── graph-repository.ts
-│   │   ├── hypothesis-repository.ts
-│   │   ├── artifact-repository.ts
-│   │   └── transaction-manager.ts
 │   ├── engagements/
 │   ├── missions/
 │   ├── actions/
 │   ├── graph/
 │   ├── hypotheses/
 │   └── artifacts/
-├── infrastructure/
-│   ├── sqlite/
-│   │   ├── migrations/
-│   │   └── repositories/
-│   └── filesystem/
-│       └── artifact-store.ts
-├── interfaces/
-│   └── mcp/
-│       ├── server.ts
-│       └── tools/
-├── kb/
+├── db/
+│   ├── migrate.ts
+│   ├── migrations/
+│   └── repository/
+├── mcp/
+│   ├── server.ts
+│   └── tools/
+├── types/
+├── engine/
 └── index.ts
 ```
 
-空のディレクトリを一括作成しない。
+空のディレクトリを先に作らない。
 
-最初のUse Caseを移すときに、そのUse Caseが必要とするファイルだけを追加する。
+Use Caseを移すときに、その領域のファイルだけを追加する。
 
-`src/kb/`はSonobat Coreの四区分に含めない。
+`src/engine/`は当面そのまま残す。
 
-現行の`src/engine/`はHackTricksの取得と索引作成を担っているため、移行時に`src/kb/`へ改名する。
+このディレクトリの実体はHackTricksの取得と索引作成であり、Core Domainとは別の機能だからである。
 
-物理packageや別repositoryへの分離は、この設計では決めない。
+将来の論理名は`kb`とするが、物理的な改名はApplication layerの移行と分ける。
 
-## Domainの責務
+## 各ディレクトリの責務
 
-Domainは、永続化方式とtransportを知らない純粋なTypeScriptとして実装する。
+### `src/application/`
 
-Domainへ置くものは、Domain Entity、Value Object、純粋な状態遷移、複数概念にまたがる純粋なpolicyである。
+Application layerは、外部から一回の目的として呼び出される処理をUse Caseとして持つ。
 
-Domain Entityはclassである必要はない。
+Use CaseはRepositoryから必要な情報を読み、Engagement境界と状態遷移を検証し、更新を一単位として保存する。
 
-現行の規模では、`readonly`な型と副作用のない関数を基本とし、隠すべき不変条件が増えた場合だけclassを選ぶ。
+Action完了のように複数のRepositoryへ書き込む処理は、ひとつのUse Caseから呼び出す。
 
-DomainはZod、better-sqlite3、MCP SDK、Node.jsのFilesystem API、環境変数に依存しない。
+Use CaseはMCP SDKとSQLを知らない。
 
-外部入力のZod検証はInterfacesで行う。
+既存Repositoryの同期APIを最初の移行で使い続けてもよい。
 
-DB rowとの変換はInfrastructureで行う。
+### `src/db/repository/`
 
-Domain errorは、外部へ返す文面やMCP error codeを持たない。
+RepositoryはSQLiteからの取得、保存、検索、原子的なDB操作を担う。
 
-## Applicationの責務
+DB制約と競合制御を必要とする処理はRepositoryに残す。
 
-Applicationは、一回の利用目的を表すUse Caseを実行する。
+たとえばActionのlease取得は、期限切れの回収と次のActionの選択を一つのtransactionで実行する必要がある。
 
-各Use Caseは、対象をRepository portから読み、authorizationと不変条件を検証し、Domainの状態遷移を適用して、transaction内で保存する。
+一方で、Engagementをまたぐ参照の許可、MissionとActionの意味、MCPで返すエラーの判断はRepositoryの責務にしない。
 
-たとえばActionの完了は、次の一連の処理を一つのUse Caseとして持つ。
+既存Repositoryを一度に作り直さない。
+
+Use Caseの導入に合わせて、呼び出し側へ漏れている業務ルールを少しずつ移す。
+
+### `src/mcp/tools/`
+
+MCP toolはZodによる入力検証、Use Caseの呼び出し、結果のMCP responseへの変換だけを行う。
+
+MCP toolはRepositoryを直接生成しない。
+
+状態遷移、lease所有権、親子Action、Engagement境界の判断も行わない。
+
+### `src/types/`
+
+既存のTypeScript型を当面の共有データ型として使う。
+
+型をDomain Entity、Value Object、Aggregateへ一括分類し直さない。
+
+同じ値の検証規則が複数Use Caseに現れた場合にだけ、純粋な関数を追加する。
+
+`McpProfile`と旧Proposer用の型は、後続の削除Issueで扱う。
+
+### `src/index.ts`
+
+`src/index.ts`はDB、Repository、Use Case、MCP toolを組み立てるComposition Rootとする。
+
+profileの選択とMCP serverの起動は当面残すが、Use Caseへprofileを渡さない。
+
+### `src/engine/`
+
+HackTricksのGit操作、Markdown解析、mtime管理、FTS5検索を保持する。
+
+KBの責務をCoreのUse Caseへ混ぜない。
+
+## 概念の配置
+
+概念ごとにDDD上の分類を割り当てる作業は行わない。
+
+実装上の型、業務ルール、ユースケース、保存先を次の表で分ける。
+
+| 概念 | 型とルール | 主なUse Case | 保存先 |
+|---|---|---|---|
+| Engagement | 既存のEngagement型。statusとscopeの検証関数を必要時に追加する | create、get、close | `engagements` |
+| Mission | 既存のMission型。completion条件の検証関数を必要時に追加する | create、list、complete、cancel | `missions` |
+| Action | 既存のAction型。parent継承とlifecycleをUse Caseから呼び出す | create、lease、renew、complete、fail、cancel | `actions` |
+| Action Lease | `actions`のlease列と原子的Repository操作 | lease、renew、complete、recover stale lease | `actions` |
+| Entity | 既存のGraph Entity型。Engagement付き検索をUse Caseから要求する | upsert、get、list | `entities` |
+| Relation | 既存のRelation型。source、target、Engagementの一致を検証する | upsert、list | `relations` |
+| Hypothesis | 既存のAttackHypothesis型。状態変更と履歴追加を一つの処理にする | create、evaluate、list | `attack_hypotheses`、`hypothesis_events` |
+| Artifact | 既存のArtifact型。Action従属からEngagement付き参照へ広げる設計を別Issueで決める | register、get、list | `artifacts` とartifact directory |
+| EvidenceLink | 新規schemaの候補。採否と最小schemaは[#64](https://github.com/0x6d61/sonobat/issues/64)で決める | link、unlink、list evidence | 後続migration |
+
+Action Leaseは最初から別テーブルやwrapper classにしない。
+
+現在の`actions`テーブルが持つlease列と、競合を含むRepository操作で要件を満たせるためである。
+
+EvidenceLinkも、設計が確定するまで既存の`artifactId`を置き換えない。
+
+Credentialのsecret value分離は[#65](https://github.com/0x6d61/sonobat/issues/65)で扱う。
+
+## Application Use Caseの境界
+
+Use Caseは、業務上ひとつの結果として扱う処理を単位にする。
+
+たとえばAction完了は、次の順序で実行する。
 
 ```text
 CompleteAction
-  1. Engagement contextを確認する
-  2. ActionをEngagement内で取得する
-  3. Leaseの所有者と期限を確認する
-  4. 完了または失敗への遷移を適用する
-  5. 必要な証拠参照を関連付ける
-  6. transactionをcommitする
+  1. callerが対象Engagementへアクセスできることを確認する
+  2. Engagement内でActionを取得する
+  3. leaseの所有者と期限を確認する
+  4. completedまたはfailedへの遷移を検証する
+  5. Actionと関連する証拠参照を保存する
+  6. 途中状態を公開せずcommitする
 ```
 
-ApplicationはSQL、MCP response、Filesystem pathの実解決を扱わない。
+この順序をMCP handlerと複数Repositoryへ分散させない。
 
-Use Caseは一つのpublic methodか関数を公開し、入力と出力にApplication DTOを使う。
+Use Caseを追加する前に、既存挙動をcharacterization testで固定する。
 
-同じ検証を複数Use Caseが必要とする場合も、最初から汎用serviceへまとめない。
+Use CaseのテストではSQLiteの詳細を検証せず、入力、出力、拒否される操作を検証する。
 
-三箇所以上で同じ規則が現れた時点で、Domain policyかApplication serviceへの抽出を判断する。
+Repositoryのテストでは、SQL制約、transaction、lease競合を検証する。
 
-## Repository portの責務
+## Engagement境界の扱い
 
-Repository portは、Use Caseが必要とする保存と取得の契約を宣言する。
+Engagementはauthorization boundaryである。
 
-汎用CRUD Repositoryは作らない。
+Entity、Relation、Artifact、Hypothesisを含む主要objectは、必ず一つのEngagementに紐付ける。
 
-`findById(id)`のようにEngagementを指定しない取得は、CoreのUse Case向けportへ置かない。
+Use Caseは、callerのcontextと対象objectのEngagementを照合してからRepositoryを呼ぶ。
 
-Engagement scopedな取得は、少なくとも`engagementId`とobject IDを受け取る。
+Repositoryの取得と一覧操作も、可能な限りEngagementを引数に含める。
 
-```ts
-export interface ActionRepository {
-  findById(engagementId: string, actionId: string): Promise<Action | undefined>;
-  save(action: Action): Promise<void>;
-}
+RelationはsourceとtargetのEngagementが一致しない場合に保存しない。
+
+Applicationでの検証に加え、DBで表現できる一意制約と外部キーを追加する。
+
+詳細な状態遷移と検証表は[#62](https://github.com/0x6d61/sonobat/issues/62)と[#63](https://github.com/0x6d61/sonobat/issues/63)で決める。
+
+## 抽象化を追加する条件
+
+抽象化は、将来の可能性ではなく、現在の重複か変更要求に対応するために追加する。
+
+- Repository port：SQLite以外のadapterを実際に追加するとき
+- Interfaces層：MCP以外のtransportを実際に追加するとき
+- Infrastructure層：外部adapterが複数となり、`db`と`mcp`の配置で責務を表せなくなったとき
+- 純粋なDomain関数：同じ不変条件が複数Use Caseで必要になったとき
+- wrapper class：文字列の取り違えを型で防ぐ必要がテストで確認されたとき
+- package分割：論理境界が安定し、独立した公開versionが必要になったとき
+
+それまでは、既存のディレクトリと単純な関数を使う。
+
+## 移行の順序
+
+移行は一つのUse Caseを縦に通す小さなPRで行う。
+
+```text
+1. 既存挙動をcharacterization testで固定する
+2. application/<area>/<use-case>.tsを追加する
+3. Use Caseから既存Repositoryを呼ぶ
+4. MCP handlerをUse Caseの委譲へ変更する
+5. Use Caseに移せた業務ルールをRepositoryから削る
+6. format、lint、typecheck、test、buildを実行する
+7. Wikiを同じ変更単位で更新する
 ```
 
-上記の`Promise`はportの統一契約である。
+最初の実装候補はAction完了であり、詳細は[#68](https://github.com/0x6d61/sonobat/issues/68)で確定する。
 
-SQLite adapterが同期APIを使う場合も、Applicationは将来の非同期adapterへ切り替えられる。
+schema変更、profile廃止、KBの物理分離を最初のPRへ含めない。
 
-ただし、既存処理の最初の抽出で同期契約を維持した方が変更範囲を狭められる場合は、非同期化を別PRへ分ける。
+段階的移行の全体順序は[#67](https://github.com/0x6d61/sonobat/issues/67)で管理する。
 
-queueからのlease取得のように原子的な更新を必要とする操作は、単純な`find`と`save`へ分解しない。
+## 採用しない構成
 
-その操作は競合制御を含む専用portとして宣言する。
+次の構成は、現在の移行では採用しない。
 
-Applicationは、取得後に更新するだけでは守れないDBの原子性まで再実装しない。
+- 全概念をAggregateへ分類する
+- 全ての値にValue Objectのclassを作る
+- Domain ServiceとApplication Serviceを先に分ける
+- 全Repositoryにportとadapterを作る
+- MCP、Application、Domain、Infrastructure、Portsを別packageにする
+- DB変更をEvent Sourcingへ置き換える
 
-## Infrastructureの責務
+これらを拒否する理由は、現在の課題である業務ルールの分散を解消するために必要な変更範囲を超えるからである。
 
-Infrastructureは、Applicationが宣言したportをSQLiteとFilesystemへ対応付ける。
+## 現行ファイルとの対応
 
-SQLite固有のSQL、partial unique index、transaction、row mappingは`infrastructure/sqlite/`へ閉じ込める。
+現行の`src/mcp/tools/`は、Use Caseを呼ぶ薄いadapterへ変える。
 
-Artifact pathのresolve、許可rootの検証、実ファイルの存在確認は`infrastructure/filesystem/`へ置く。
+現行の`src/db/repository/`は、SQLiteの保存と原子的操作を残す。
 
-ただし、「Artifactが一つのEngagementに属する」という規則はDomainとApplicationが強制する。
+現行の`src/types/domain.ts`と`src/types/engagement.ts`は、最初の移行で移動しない。
 
-Filesystem adapterだけにauthorization boundaryを任せない。
+現行の`src/mcp/server.ts`と`src/index.ts`は、依存を組み立ててadapterを起動する場所として整理する。
 
-MigrationはInfrastructureに属するが、schemaが表す不変条件はDomain設計と一致させる。
+現行の`src/engine/`は、CoreのUse Caseへ依存させない。
 
-Applicationの検証をDB constraintで補強できる場合は、両方を実装する。
+## 非目標
 
-## Interfacesの責務
-
-Interfacesは、外部protocolをApplication DTOへ変換するadapterである。
-
-MCP toolはZodで入力を検証し、対応するUse Caseを一回呼び、結果をMCP responseへ変換する。
-
-MCP handlerはRepositoryとDatabaseを直接生成しない。
-
-MCP handlerは状態遷移、lease所有権、親子Action、Engagement境界を判断しない。
-
-Domain errorからMCP errorへの変換は、Interfacesの共通error mapperへ置く。
-
-stdio transportの接続と依存の組み立ては`src/index.ts`が担う。
-
-将来HTTP transportを追加する場合も、同じUse Caseを利用する。
-
-## Domain conceptの配置
-
-この表の「Entity」はDDD上の分類を指す。
-
-Attack Data Graphの`Entity`という概念は、表中で「Graph Entity」と記す。
-
-| Concept | Domainでの分類 | Domainに置く内容 | 主なApplication Use Case | 主なportとadapter |
-|---|---|---|---|---|
-| Engagement | Entity、aggregate boundary | ID、scope、policy、lifecycle | create、get、close | EngagementRepository、SQLite adapter |
-| Mission | Entity | objective、targets、success conditions、stop conditions、lifecycle | create、list、complete、cancel | MissionRepository、SQLite adapter |
-| Action | Entity | bounded work、parent provenance、lifecycle | create、get、list、complete、fail、cancel | ActionRepository、SQLite adapter |
-| Action Lease | Value Object | owner、expiry、lease状態の判定 | lease、renew、complete、recover stale lease | ActionQueue port、SQLite adapter |
-| Graph Entity | Entity | kind、natural key、properties | upsert、get、list | GraphRepository、SQLite adapter |
-| Relation | Entity | kind、source、target、properties | upsert、list | GraphRepository、SQLite adapter |
-| Hypothesis | Entity | claim、status、validation result、event生成規則 | create、evaluate、list | HypothesisRepository、SQLite adapter |
-| Artifact | Entity | location、media type、producer参照 | register、get、list | ArtifactRepository、Filesystem ArtifactStore、SQLite adapter |
-| EvidenceLink | Entity | Artifactとtargetの関連、provenance | link、unlink、list evidence | EvidenceRepository、SQLite adapter |
-
-Action Leaseは独立IDを持つaggregateにしない。
-
-LeaseはActionの実行調整状態を表し、Action IDによって識別するValue Objectとして始める。
-
-Lease履歴や複数leaseの監査要件が生じた場合は、独立Entityへの変更を別の設計判断とする。
-
-EvidenceLinkは独自の参照とlifecycleを持つため、現時点ではEntityに分類する。
-
-最小schemaと採否は[#64](https://github.com/0x6d61/sonobat/issues/64)で確定する。
-
-## Value Object
-
-次の値は、意味と検証規則を共有する場合にValue Objectとして置く。
-
-- EngagementId
-- ActionLease
-- ArtifactLocation
-- lifecycle status
-- EntityNaturalKey
-
-すべてのstringへ個別のwrapper classを作らない。
-
-Engagement boundaryを誤って取り違える危険があるIDと、正規化や比較規則を持つ値を優先する。
-
-日時の生成はApplicationから注入したClockを使い、Domainの状態遷移へ現在時刻を引数で渡す。
-
-これによりDomain testは実時間へ依存しない。
-
-## Domain policy
-
-複数のDomain Entityにまたがる不変条件は、純粋なpolicy関数としてDomainへ置く。
-
-候補は次の規則である。
-
-- Relationのsourceとtargetが同じEngagementに属する
-- Child ActionがparentのEngagementを継承する
-- EvidenceLinkのArtifactとtargetが同じEngagementに属する
-- closed Engagementへの状態変更を拒否する
-
-Repositoryからobjectを取得する処理はDomain policyへ入れない。
-
-Application Use Caseが必要なobjectを取得し、その値をpolicyへ渡す。
-
-## Domain Service
-
-移行開始時にはDomain Serviceを作らない。
-
-現在候補となるEngagement境界、親子Action、EvidenceLinkの規則は、入力を受けて判定する純粋なpolicy関数で表現できるためである。
-
-複数のDomain Entityを使って新しいDomain上の結果を導く処理が生じ、どのEntityにも所属させられない場合にだけDomain Serviceを追加する。
-
-Repositoryへのアクセスやtransactionを必要とする処理はDomain ServiceではなくApplication Serviceに置く。
-
-## Transaction
-
-複数のwriteを一単位にするUse Caseは、ApplicationがTransactionManager portを使って境界を宣言する。
-
-transactionの開始、commit、rollbackはSQLite adapterが実装する。
-
-Domain Entityはtransactionを知らない。
-
-Actionの完了とEvidenceLinkの追加のように途中状態を公開できない処理は、同じtransactionで保存する。
-
-## 現行実装との対応
-
-現行の`src/mcp/tools/`はInterfacesへ移る。
-
-ただし、各handlerが持つ入力schemaとMCP response変換だけを残し、Repository呼び出しとbusiness ruleはApplicationへ移す。
-
-現行の`src/db/repository/`はInfrastructureへ移る。
-
-ただし、親子Actionの継承、lease、retry、状態遷移などの規則はそのまま移動せず、DomainとApplicationへ分ける。
-
-現行の`src/types/`は一括移動しない。
-
-vNextで残す概念だけをUse Caseの移行に合わせて`src/domain/`へ移す。
-
-`McpProfile`と旧Proposerの型はDomainへ移さない。
-
-現行の`src/db/migrations/`は、最初のUse Case抽出では移動しない。
-
-物理的なファイル移動とbusiness ruleの抽出を同じPRで行うと差分が広がるため、Infrastructureの配置変更は後続PRに分ける。
-
-## 採用しない案
-
-### Repository portをDomainへ置く案
-
-Domain Entityと純粋なpolicyは永続化を必要としないため、Repository contractをDomainへ置かない。
-
-Repositoryを必要とするのはUse Caseであり、portをApplicationへ置く方が依存の理由を限定できる。
-
-### すべてをclassとaggregateにする案
-
-現行モデルの多くはデータと少数の不変条件で構成されている。
-
-すべてをclassへ変換すると、移行差分とmapping codeが増える一方で、境界の強制には直接寄与しない。
-
-### 汎用CRUD serviceを作る案
-
-Engagement、Action、Graph Entityでは、同じ`update`でも必要なauthorizationと不変条件が異なる。
-
-汎用CRUDへ集約すると、呼び出し側が規則を知る構造へ戻るため採用しない。
-
-### Event sourcingを導入する案
-
-Hypothesis Eventの監査履歴は維持するが、Core全体をEvent Sourcingへ変更しない。
-
-現在の要件はSQLiteの状態テーブルと必要な履歴テーブルで満たせる。
-
-### 最初にpackage分割する案
-
-論理境界が安定する前にpackageを分けると、変更のたびに公開interfaceとbuild構成まで更新する必要が生じる。
-
-最初は単一package内のディレクトリ境界として実装する。
-
-## 移行規則
-
-新構成への移行は、Use Case単位のvertical sliceで進める。
-
-各sliceは、characterization test、Application Use Case、必要なport、既存Repositoryを包むadapter、MCP handlerの委譲、Wiki更新を同じPRへ含める。
-
-最初のsliceは[#68](https://github.com/0x6d61/sonobat/issues/68)で確定する。
-
-候補はActionの完了処理である。
-
-この処理はlease所有権、状態遷移、永続化を含み、Application layerを導入する価値を小さな範囲で検証できる。
-
-schema変更、MCP tool名の変更、profile廃止は最初のsliceへ含めない。
-
-## 完了後の読み方
-
-個別操作の意味は`application/<area>/<use-case>.ts`を起点に読む。
-
-Domainの状態遷移と不変条件は`domain/`を読む。
-
-SQLiteへの保存方法は`infrastructure/sqlite/`を読む。
-
-MCP schemaとresponseは`interfaces/mcp/`を読む。
-
-この分担により、外部protocol、利用目的、Domain rule、永続化方式を別々に変更できる。
+- DDDへの全面移行
+- Clean Architectureへの全面移行
+- 全コードの書き直し
+- 大量のclass、port、packageの追加
+- SQLiteからPostgreSQLへの移行
+- Graph DBの導入
+- multi-agent frameworkの導入
+- Pentesting Agentの実装
+- LLM推論と外部コマンド実行の追加
