@@ -2,6 +2,8 @@
 
 このページは現在の実装を記述する。
 
+vNextの設計は[[vNext Target Architecture]]を参照する。
+
 用語と責務は[[Terms and Responsibilities]]を参照する。
 
 戦術管制とWorkerの連携は[[Tactical Controller and Worker]]を参照する。

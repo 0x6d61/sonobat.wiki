@@ -4,6 +4,8 @@
 
 現在の実装は[[Architecture]]を参照する。
 
+vNextの論理構成と責務の配置は[[vNext Target Architecture]]を参照する。
+
 ## HTTP transport
 
 stdioに加えてMCP Streamable HTTPへ対応する構想がある。
