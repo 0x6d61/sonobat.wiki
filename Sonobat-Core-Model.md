@@ -131,6 +131,7 @@ Activity
   id
   assessmentId
   kind
+  command?
   description
   target?
   status
@@ -142,6 +143,10 @@ Activity
 ```
 
 `kind`は、nmap、HTTP request、credential attemptなどの調査種別を表す。
+
+`command`は、実行したsanitized invocationを任意で記録する。
+
+`command`には、Credential、token、passwordなどの秘密情報を含めない。
 
 `description`は、何を試したかを短く記録する。
 
@@ -255,7 +260,7 @@ MCP toolは、Agent role、Worker profile、作業キューを要求しない。
 
 ## 現在の永続化
 
-SQLiteのmigration v12で、Assessment、Entity、Relation、Activity、ArtifactのCore schemaを使用する。
+SQLiteのmigration v1で、Assessment、Entity、Relation、Activity、ArtifactのCore schemaを直接作成する。
 
 旧Engagement、Mission、Action、Hypothesis、Worker用のテーブルは、現行schemaから削除している。
 
