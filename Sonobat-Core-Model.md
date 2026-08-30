@@ -43,6 +43,32 @@ Assessmentの識別子は、全てのCore操作で`assessmentId`として指定�
 
 Entityの例は、IPアドレス、ホスト名、ドメイン、ポート、プロトコル、サービス、Webアプリケーション、Web endpoint、アカウント、Credential、脆弱性である。
 
+現行schemaで登録できるEntity kindは、次の通りである。
+
+- **ip_address**：確認したIPアドレスを表す。
+- **host**：IPアドレスや名前で識別したホストを表す。
+- **virtual_host**：HTTPのHostヘッダーや名前ベースの仮想ホストを表す。
+- **network_endpoint**：ホストから到達できるtransport endpointを表す。
+- **service**：network endpoint上で稼働するサービスを表す。
+- **application**：確認したWebアプリケーションやその他のアプリケーションを表す。
+- **web_endpoint**：HTTP methodとpathで識別するWeb endpointを表す。
+- **account**：確認したユーザーやサービスアカウントを表す。
+- **credential**：アカウントやサービスに関連するCredentialを表す。
+- **vulnerability**：確認した脆弱性を表す。
+
+この一覧にないkindは、EntityRepositoryから登録できない。
+
+Vhostは`virtual_host` Entityとして登録し、scheme、hostname、portをpropertiesへ保存する。
+
+```text
+kind: virtual_host
+naturalKey: vhost:https://app.example.com:443
+properties:
+  hostname: app.example.com
+  scheme: https
+  port: 443
+```
+
 Entity間の確認済みの関係は、Relationとして保存する。
 
 ```text
