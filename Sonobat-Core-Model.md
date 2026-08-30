@@ -263,21 +263,5 @@ SQLiteのmigration v12で、Assessment、Entity、Relation、Activity、Artifact
 
 Artifactは、`SONOBAT_ARTIFACT_DIR`配下のファイルを相対pathで参照する。
 
-## 導入しない概念
-
-- Mission
-- Action queue
-- Worker
-- Planner
-- Agent role
-- Lease
-- retry strategy
-- approval workflow
-- Hypothesis
-- LLMの思考過程
-- Codexとの会話履歴
-- 攻撃ツールの実行制御
-
-これらはCodexまたは外部Agent基盤の責務である。
 
 Sonobatは、store、retrieve、structureに集中する。
