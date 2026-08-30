@@ -2,7 +2,7 @@
 
 このページは、Sonobat vNextの論理構成と責務の配置を定義する。
 
-現在の実装は[[Architecture]]を参照する。
+現行実装のsource、migration、testが、実装状態の一次情報である。
 
 状態遷移、Engagement isolation、EvidenceLink、secret、MCP APIの詳細は、Phase 4の個別Issueで確定する。
 
