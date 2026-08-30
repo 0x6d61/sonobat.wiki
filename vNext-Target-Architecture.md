@@ -8,6 +8,8 @@
 
 Engagement境界の設計は[[Engagement Isolation]]を参照する。
 
+ArtifactとEvidenceLinkの設計は[[Evidence Model]]を参照する。
+
 関連Issueは[#60](https://github.com/0x6d61/sonobat/issues/60)と[#61](https://github.com/0x6d61/sonobat/issues/61)である。
 
 ## 方針
